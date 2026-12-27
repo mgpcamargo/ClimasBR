@@ -3,12 +3,11 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
-import type { BenchmarkCity, MapLayerId, MunicipalitySummary } from '../types';
+import type { MapLayerId, MunicipalitySummary } from '../types';
 import { MAP_LAYERS } from '../lib/data';
 
 interface Props {
   municipalities: MunicipalitySummary[];
-  benchmarks: BenchmarkCity[];
   ufsGeoJson: GeoJSON.FeatureCollection;
   topoJson: Record<string, unknown>;
   activeLayer: MapLayerId;
@@ -49,18 +48,9 @@ const UF_LABELS: { uf: string; lon: number; lat: number }[] = [
   { uf: 'TO', lon: -48.3, lat: -10.2 },
 ];
 
-function buildColorExpression(layerId: MapLayerId): maplibregl.ExpressionSpecification | string {
-  if (layerId === 'referencia') {
-    return '#e5e1d8';
-  }
+function buildColorExpression(layerId: MapLayerId): maplibregl.ExpressionSpecification {
   const spec = MAP_LAYERS.find((l) => l.id === layerId)!;
-  const propMap: Record<Exclude<MapLayerId, 'referencia'>, string> = {
-    regularidade: 'st',
-    tendencia: 'tr',
-    chuva: 'pa',
-    secos: 'dry',
-  };
-  const expr: unknown[] = ['interpolate', ['linear'], ['get', propMap[layerId]]];
+  const expr: unknown[] = ['interpolate', ['linear'], ['get', spec.prop]];
   for (const stop of spec.stops) {
     expr.push(stop.value, stop.color);
   }
@@ -69,7 +59,6 @@ function buildColorExpression(layerId: MapLayerId): maplibregl.ExpressionSpecifi
 
 export function BrazilMap({
   municipalities,
-  benchmarks,
   ufsGeoJson,
   topoJson,
   activeLayer,
@@ -102,35 +91,18 @@ export function BrazilMap({
             id: rec.id,
             n: rec.n,
             uf: rec.uf,
+            sub: rec.sub,
+            ts: rec.ts,
             st: rec.st,
+            ttr: rec.ttr,
             tr: rec.tr,
-            pa: rec.pa,
+            h32r: rec.h32r,
             dry: rec.dry,
-            cv: rec.cv,
           }
-        : { id, st: 50, tr: 0, pa: 1200, dry: 3, cv: 20 };
+        : { id, sub: 50, ts: 50, st: 50, ttr: 0.25, tr: 0, h32r: 30, dry: 3 };
     }
     return fc;
   }, [topoJson, byId]);
-
-  const benchmarksGeoJson = useMemo<GeoJSON.FeatureCollection>(
-    () => ({
-      type: 'FeatureCollection',
-      features: benchmarks.map((b) => ({
-        type: 'Feature',
-        geometry: { type: 'Point', coordinates: [b.lon, b.lat] },
-        properties: {
-          id: b.id,
-          n: b.n,
-          uf: b.uf,
-          sub: b.sub,
-          tm: b.tm,
-          ttr: b.ttr,
-        },
-      })),
-    }),
-    [benchmarks]
-  );
 
   // Keep latest callbacks in refs so MapLibre listeners never go stale
   const onSelectRef = useRef(onSelectCity);
@@ -172,7 +144,6 @@ export function BrazilMap({
 
       map.addSource('muns', { type: 'geojson', data: munsGeoJson });
       map.addSource('ufs', { type: 'geojson', data: ufsGeoJson });
-      map.addSource('benchmarks', { type: 'geojson', data: benchmarksGeoJson });
 
       // Crisp offline DOM state labels (pointer-events: none, zero external glyph server dependency)
       for (const u of UF_LABELS) {
@@ -246,44 +217,14 @@ export function BrazilMap({
         },
       });
 
-      // Benchmark 63-city markers (visible in 'referencia' mode)
-      const refSpec = MAP_LAYERS.find((l) => l.id === 'referencia')!;
-      const refColorExpr: unknown[] = ['interpolate', ['linear'], ['get', 'sub']];
-      for (const s of refSpec.stops) refColorExpr.push(s.value, s.color);
-
-      map.addLayer({
-        id: 'benchmarks-circle',
-        type: 'circle',
-        source: 'benchmarks',
-        layout: {
-          visibility: activeLayer === 'referencia' ? 'visible' : 'none',
-        },
-        paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 3.5, 6.5, 7, 9.5],
-          'circle-color': refColorExpr as maplibregl.ExpressionSpecification,
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 1.6,
-          'circle-opacity': 0.96,
-        },
-      });
-
-      // Click handler: prefer benchmark marker when visible, else municipality polygon
       map.on('click', (e) => {
-        const layersToQuery =
-          map.getLayoutProperty('benchmarks-circle', 'visibility') === 'visible'
-            ? ['benchmarks-circle', 'muns-fill']
-            : ['muns-fill'];
-        const feats = map.queryRenderedFeatures(e.point, { layers: layersToQuery });
+        const feats = map.queryRenderedFeatures(e.point, { layers: ['muns-fill'] });
         const id = feats[0]?.properties?.id ? String(feats[0].properties.id) : null;
         if (id) onSelectRef.current(id);
       });
 
       map.on('mousemove', (e) => {
-        const layersToQuery =
-          map.getLayoutProperty('benchmarks-circle', 'visibility') === 'visible'
-            ? ['benchmarks-circle', 'muns-fill']
-            : ['muns-fill'];
-        const feats = map.queryRenderedFeatures(e.point, { layers: layersToQuery });
+        const feats = map.queryRenderedFeatures(e.point, { layers: ['muns-fill'] });
         const id = feats[0]?.properties?.id ? String(feats[0].properties.id) : null;
         map.getCanvas().style.cursor = id ? 'pointer' : '';
         if (id !== hoveredIdRef.current) {
@@ -306,18 +247,13 @@ export function BrazilMap({
       map.remove();
       mapRef.current = null;
     };
-  }, [munsGeoJson, ufsGeoJson, benchmarksGeoJson, byId]);
+  }, [munsGeoJson, ufsGeoJson, byId]);
 
-  // Update active layer color ramp & benchmark marker visibility
+  // Update active layer color ramp
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !loadedRef.current) return;
     map.setPaintProperty('muns-fill', 'fill-color', buildColorExpression(activeLayer));
-    map.setLayoutProperty(
-      'benchmarks-circle',
-      'visibility',
-      activeLayer === 'referencia' ? 'visible' : 'none'
-    );
   }, [activeLayer]);
 
   // Highlight selected and compared municipalities

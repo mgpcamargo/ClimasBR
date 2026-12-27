@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { ListOrdered, Search, X } from 'lucide-react';
 import type {
   BenchmarkCity,
   ChirpsSeries,
@@ -7,7 +7,12 @@ import type {
   MapLayerId,
   MunicipalitySummary,
 } from './types';
-import { MAP_LAYERS, loadChirpsSeries, loadEra5Climatology, loadInitialData } from './lib/data';
+import {
+  MAP_LAYERS,
+  fetchLiveYtd2026,
+  loadCityFullSeries,
+  loadInitialData,
+} from './lib/data';
 import { format1, formatInt, formatSigned1, formatSigned2, normalizeText } from './lib/stats';
 import { BrazilMap } from './components/BrazilMap';
 import { CityDrawer } from './components/CityDrawer';
@@ -20,7 +25,8 @@ export function App() {
   const [ufsGeoJson, setUfsGeoJson] = useState<GeoJSON.FeatureCollection | null>(null);
   const [topoJson, setTopoJson] = useState<Record<string, unknown> | null>(null);
 
-  const [activeLayer, setActiveLayer] = useState<MapLayerId>('regularidade');
+  const [activeLayer, setActiveLayer] = useState<MapLayerId>('combinado');
+  const [showShortlist, setShowShortlist] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredMun, setHoveredMun] = useState<MunicipalitySummary | null>(null);
   const [flyTarget, setFlyTarget] = useState<{ lon: number; lat: number; zoom?: number; seq: number } | null>(null);
@@ -58,7 +64,6 @@ export function App() {
     };
   }, []);
 
-  // Close search dropdown on outside click
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
@@ -74,12 +79,6 @@ export function App() {
     for (const item of municipalities) m.set(item.id, item);
     return m;
   }, [municipalities]);
-
-  const benchmarkById = useMemo(() => {
-    const m = new Map<string, BenchmarkCity>();
-    for (const b of benchmarks) m.set(b.id, b);
-    return m;
-  }, [benchmarks]);
 
   const searchable = useMemo(
     () =>
@@ -107,11 +106,26 @@ export function App() {
     return [...starts, ...contains].slice(0, 8);
   }, [query, searchable]);
 
+  // Sort the 63 reference cities dynamically by the active vision
+  const rankedBenchmarks = useMemo(() => {
+    const copy = [...benchmarks];
+    if (activeLayer === 'reg_termica') copy.sort((a, b) => b.ts - a.ts);
+    else if (activeLayer === 'reg_chuva') copy.sort((a, b) => b.st - a.st);
+    else if (activeLayer === 'aquecimento') copy.sort((a, b) => a.ttr - b.ttr);
+    else if (activeLayer === 'calor32') copy.sort((a, b) => a.h32r - b.h32r);
+    else if (activeLayer === 'tend_chuva') copy.sort((a, b) => Math.abs(a.ptr) - Math.abs(b.ptr));
+    else copy.sort((a, b) => b.sub - a.sub);
+    return copy;
+  }, [benchmarks, activeLayer]);
+
   const selectedMun = selectedId ? byId.get(selectedId) ?? null : null;
   const compareMun = compareId ? byId.get(compareId) ?? null : null;
   const currentLayerSpec = MAP_LAYERS.find((l) => l.id === activeLayer)!;
+  const regLayers = MAP_LAYERS.filter((l) => l.group === 'regularidade');
+  const physLayers = MAP_LAYERS.filter((l) => l.group === 'fisica');
 
-  // Load city CHIRPS series + ERA5-Land 1981-present when selectedId changes
+  // Instant load of BOTH CHIRPS v3.0 & NASA POWER MERRA-2 1981-2025 series from local state shard,
+  // plus lightweight optional background fetch of 2026 YTD + elevation
   useEffect(() => {
     if (!selectedMun) {
       setChirpsSeries(null);
@@ -121,39 +135,42 @@ export function App() {
       return;
     }
     let cancelled = false;
-    setChirpsSeries(null);
     setEra5Error(null);
+    setLoadingEra5(true);
 
-    loadChirpsSeries(selectedMun.uf, selectedMun.id).then((series) => {
-      if (!cancelled) setChirpsSeries(series);
-    });
+    loadCityFullSeries(selectedMun)
+      .then(({ chirps, thermal }) => {
+        if (cancelled) return;
+        setChirpsSeries(chirps);
+        setEra5(thermal);
+        setLoadingEra5(false);
 
-    const pre = benchmarkById.get(selectedMun.id);
-    if (pre) {
-      setEra5(pre);
-      setLoadingEra5(false);
-    } else {
-      setEra5(null);
-      setLoadingEra5(true);
-      loadEra5Climatology(selectedMun)
-        .then((res) => {
-          if (!cancelled) {
-            setEra5(res);
-            setLoadingEra5(false);
-          }
-        })
-        .catch((err) => {
-          if (!cancelled) {
-            setEra5Error(err instanceof Error ? err.message : 'erro de rede');
-            setLoadingEra5(false);
+        fetchLiveYtd2026(selectedMun).then((extra) => {
+          if (cancelled) return;
+          if (extra.elev != null || extra.ytd2026) {
+            setEra5((prev) =>
+              prev && prev.id === selectedMun.id
+                ? {
+                    ...prev,
+                    ...(extra.elev != null ? { elev: extra.elev } : {}),
+                    ...(extra.ytd2026 ? { ytd2026: extra.ytd2026 } : {}),
+                  }
+                : prev
+            );
           }
         });
-    }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setEra5Error(err instanceof Error ? err.message : 'erro ao carregar série');
+          setLoadingEra5(false);
+        }
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [selectedMun, benchmarkById]);
+  }, [selectedMun]);
 
   const selectCity = useCallback(
     (id: string, shouldFly = false) => {
@@ -175,7 +192,6 @@ export function App() {
     setCompareEra5(era5);
   }, [selectedMun, era5]);
 
-  // Keep compareEra5 synced if pinned city finishes loading ERA5
   useEffect(() => {
     if (compareId && selectedId === compareId && era5) {
       setCompareEra5(era5);
@@ -183,22 +199,32 @@ export function App() {
   }, [compareId, selectedId, era5]);
 
   const formatHoverMetric = (mun: MunicipalitySummary): string => {
-    if (activeLayer === 'regularidade') return `Regularidade ${formatInt(mun.st)}/100 · CV ${format1(mun.cv)}%`;
-    if (activeLayer === 'tendencia') return `${formatSigned1(mun.tr)}%/déc. (${formatInt(mun.pa)} mm/ano)`;
-    if (activeLayer === 'chuva') return `${formatInt(mun.pa)} mm/ano · ${mun.dry} meses secos`;
-    if (activeLayer === 'secos') return `${mun.dry} ${mun.dry === 1 ? 'mês seco' : 'meses secos'} · ${formatInt(mun.pa)} mm/ano`;
-    const b = benchmarkById.get(mun.id);
-    if (b) {
-      return `Estabilidade ${formatInt(b.sub)}/100 · ${format1(b.tm)} °C (${formatSigned2(b.ttr)} °C/déc.)`;
+    if (activeLayer === 'combinado') {
+      return `Sutil ${formatInt(mun.sub)}/100 · Térm. ${formatInt(mun.ts)} · Chuva ${formatInt(mun.st)}`;
     }
-    return `${formatInt(mun.pa)} mm/ano · clique para carregar temperatura (NASA POWER)`;
+    if (activeLayer === 'reg_termica') {
+      return `Reg. térmica ${formatInt(mun.ts)}/100 · ${format1(mun.tm)} °C (${formatSigned2(mun.ttr)}°/déc.)`;
+    }
+    if (activeLayer === 'reg_chuva') {
+      return `Reg. chuva ${formatInt(mun.st)}/100 · CV ${format1(mun.cv)}% · ${formatInt(mun.pa)} mm`;
+    }
+    if (activeLayer === 'aquecimento') {
+      return `${formatSigned2(mun.ttr)} °C/déc. · média ${format1(mun.tm)} °C`;
+    }
+    if (activeLayer === 'tend_chuva') {
+      return `${formatSigned1(mun.tr)}%/déc. · ${formatInt(mun.pa)} mm/ano`;
+    }
+    if (activeLayer === 'calor32') {
+      return `${format1(mun.h32r)} d/ano ≥ 32 °C (era ${format1(mun.h32e)})`;
+    }
+    return `${mun.dry} ${mun.dry === 1 ? 'mês seco' : 'meses secos'} · ${formatInt(mun.pa)} mm/ano`;
   };
 
   if (loading) {
     return (
       <div className="boot-screen">
         <h1>ClimasBR</h1>
-        <p>Carregando 5.570 municípios e séries CHIRPS v3.0 (1981–2025)…</p>
+        <p>Carregando 5.570 municípios (CHIRPS v3.0 + NASA POWER · 1981–2025)…</p>
       </div>
     );
   }
@@ -216,7 +242,6 @@ export function App() {
     <div className="app-shell">
       <BrazilMap
         municipalities={municipalities}
-        benchmarks={benchmarks}
         ufsGeoJson={ufsGeoJson}
         topoJson={topoJson}
         activeLayer={activeLayer}
@@ -232,7 +257,18 @@ export function App() {
         <div className="brand-card">
           <div className="brand-row">
             <h1>ClimasBR</h1>
-            <span className="brand-tag">1981–presente</span>
+            <div className="brand-right">
+              <button
+                type="button"
+                className={`mini-toggle ${showShortlist ? 'active' : ''}`}
+                onClick={() => setShowShortlist((v) => !v)}
+                title="Abrir ranking de 63 cidades de referência"
+              >
+                <ListOrdered size={13} />
+                <span>Top cidades</span>
+              </button>
+              <span className="brand-tag">1981–2025</span>
+            </div>
           </div>
           <p className="brand-sub">
             Clique em qualquer um dos 5.570 municípios para ver sua climatologia histórica.
@@ -284,7 +320,7 @@ export function App() {
                         {m.n} <span className="search-uf">{m.uf}</span>
                       </span>
                       <span className="search-meta">
-                        {formatInt(m.pa)} mm · {formatSigned1(m.tr)}%/déc.
+                        {format1(m.tm)} °C · {formatInt(m.pa)} mm
                       </span>
                     </button>
                   ))
@@ -295,31 +331,55 @@ export function App() {
             )}
           </div>
 
-          {/* Layer Selector */}
-          <nav className="layer-strip" aria-label="Camada de visualização no mapa">
-            {MAP_LAYERS.map((layer) => (
-              <button
-                key={layer.id}
-                type="button"
-                className={`layer-btn ${activeLayer === layer.id ? 'active' : ''}`}
-                onClick={() => setActiveLayer(layer.id)}
-              >
-                {layer.shortLabel}
-              </button>
-            ))}
+          {/* Symmetrical Layer Switcher: Regularity visions + Physical trends/extremes */}
+          <nav className="layer-groups" aria-label="Camada de visualização no mapa">
+            <div className="layer-row">
+              {regLayers.map((layer) => (
+                <button
+                  key={layer.id}
+                  type="button"
+                  className={`layer-btn ${activeLayer === layer.id ? 'active' : ''}`}
+                  onClick={() => setActiveLayer(layer.id)}
+                >
+                  {layer.shortLabel}
+                </button>
+              ))}
+            </div>
+            <div className="layer-row">
+              {physLayers.map((layer) => (
+                <button
+                  key={layer.id}
+                  type="button"
+                  className={`layer-btn layer-btn-secondary ${activeLayer === layer.id ? 'active' : ''}`}
+                  onClick={() => setActiveLayer(layer.id)}
+                >
+                  {layer.shortLabel}
+                </button>
+              ))}
+            </div>
           </nav>
         </div>
       </header>
 
-      {/* Optional Benchmark Shortlist when viewing 'referencia' layer */}
-      {activeLayer === 'referencia' && benchmarks.length > 0 && (
-        <aside className="shortlist-panel" aria-label="Cidades de referência mais amenas e estáveis">
+      {/* Optional Reference-City Shortlist */}
+      {showShortlist && rankedBenchmarks.length > 0 && (
+        <aside className="shortlist-panel" aria-label="Ranking das 63 cidades de referência">
           <div className="shortlist-head">
-            <h2>Onde o clima foi mais sutil (1981–2025)</h2>
-            <p>Ranking entre 63 cidades de referência · clique para inspecionar</p>
+            <div>
+              <h2>63 cidades de referência</h2>
+              <p>Ordenado por: {currentLayerSpec.shortLabel}</p>
+            </div>
+            <button
+              type="button"
+              className="search-clear static-clear"
+              aria-label="Fechar ranking"
+              onClick={() => setShowShortlist(false)}
+            >
+              <X size={14} />
+            </button>
           </div>
           <div className="shortlist-list">
-            {benchmarks.slice(0, 12).map((b, idx) => (
+            {rankedBenchmarks.slice(0, 15).map((b, idx) => (
               <button
                 type="button"
                 key={b.id}
@@ -331,7 +391,15 @@ export function App() {
                   <strong>{b.n}</strong> <em>{b.uf}</em>
                 </span>
                 <span className="sl-stats">
-                  {format1(b.tm)} °C · {formatSigned2(b.ttr)}°/déc.
+                  {activeLayer === 'reg_termica'
+                    ? `Térm. ${formatInt(b.ts)} · ${formatSigned2(b.ttr)}°`
+                    : activeLayer === 'reg_chuva'
+                      ? `Chuva ${formatInt(b.st)} · ${formatInt(b.pa)} mm`
+                      : activeLayer === 'aquecimento'
+                        ? `${formatSigned2(b.ttr)} °C/déc.`
+                        : activeLayer === 'calor32'
+                          ? `${format1(b.h32r)} d/ano`
+                          : `${format1(b.tm)} °C · ${formatSigned2(b.ttr)}°/déc.`}
                 </span>
               </button>
             ))}

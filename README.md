@@ -7,7 +7,7 @@ Mapa interativo minimalista dos **5.570 municípios brasileiros** para explorar 
 ## Fontes de dados e metodologia
 
 - **Precipitação (1981–2025, 45 anos completos)**: `CHIRPS v3.0` mensal (`0,05° ≈ 5,5 km`, UC Santa Barbara Climate Hazards Center), vinculado via symlink relativo (`data/raw/chirps_v3_monthly`) ao Data Hub centralizado (`~/Desktop/Projects/Data/01_Precipitation/CHIRPS_v3_Global/monthly`). Para cada município do IBGE, extrai-se a média espacial 3×3 (~15 km) sobre pixels terrestres válidos centrados no centroide municipal.
-- **Temperatura e extremos diários (1981–presente)**: reanálise `NASA POWER (MERRA-2 / GEOS-IT, 0,5°)` via `power.larc.nasa.gov`. 63 cidades de referência (27 capitais + 36 serras, litorais e polos regionais) são pré-computadas em `web/public/data/benchmark_cities_power.json`; qualquer outro dos 5.570 municípios é carregado sob demanda ao clicar e armazenado em cache local no navegador.
+- **Temperatura e extremos diários (1981–presente)**: reanálise `NASA POWER (MERRA-2, 0,5° × 0,625°)` extraída para todos os **5.570 municípios** (1.392 células únicas) diretamente do Cloud-Optimized Zarr público na AWS S3 (`1981–2025`), com atualização leve opcional de `2026` parcial e altitude via API `power.larc.nasa.gov`.
 - **Limites geográficos**: malhas oficiais do IBGE (municípios em TopoJSON e estados em GeoJSON).
 - **Estatística de tendência**: inclinação não-paramétrica de **Theil-Sen** (`°C/década` e `%/década`) e teste bilateral de **Mann-Kendall** calculados estritamente sobre os **45 anos completos (1981–2025)**. Dados parciais do ano corrente (2026) são exibidos separadamente para evitar viés de ano incompleto.
 
@@ -18,6 +18,7 @@ Mapa interativo minimalista dos **5.570 municípios brasileiros** para explorar 
 ```bash
 .venv/bin/python scripts/build_climatology.py
 .venv/bin/python scripts/build_power_benchmarks.py
+.venv/bin/python scripts/build_thermal_brazil.py
 ```
 
 ### 2. Rodar a aplicação web

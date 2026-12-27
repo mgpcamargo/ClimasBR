@@ -60,7 +60,7 @@ export function CityDrawer({
         <div>
           <p className="drawer-eyebrow">
             {mun.uf} · IBGE {mun.id}
-            {era5 ? ` · ${formatInt(era5.elev)} m` : ''}
+            {era5?.elev != null ? ` · ${formatInt(era5.elev)} m` : ''}
           </p>
           <h2 className="drawer-title">{mun.n}</h2>
           <p className="drawer-coords">
@@ -113,25 +113,17 @@ export function CityDrawer({
         <div className="metrics-grid">
           <div className="metric-cell">
             <span className="metric-label">Temperatura média</span>
-            <strong className="metric-value">
-              {era5 ? `${format1(era5.tm)} °C` : loadingEra5 ? '…' : '—'}
-            </strong>
+            <strong className="metric-value">{format1(mun.tm)} °C</strong>
             <span className="metric-sub">
-              {era5
-                ? `${formatSigned2(era5.ttr)} °C/déc. · ${formatPValue(era5.tpv)}`
-                : 'NASA POWER · 1981–2025'}
+              {formatSigned2(mun.ttr)} °C/déc. · {formatPValue(mun.tpv)}
             </span>
           </div>
 
           <div className="metric-cell">
-            <span className="metric-label">Calor (≥ 32 °C)</span>
-            <strong className="metric-value">
-              {era5 ? `${format1(era5.h32r)} d/ano` : loadingEra5 ? '…' : '—'}
-            </strong>
+            <span className="metric-label">Calor (≥ 32 °C) & Reg. térmica</span>
+            <strong className="metric-value">{format1(mun.h32r)} d/ano</strong>
             <span className="metric-sub">
-              {era5
-                ? `2011–2025 (era ${format1(era5.h32e)} em 1981–95)`
-                : 'Dias quentes por ano'}
+              era {format1(mun.h32e)} (1981–95) · Reg. {formatInt(mun.ts)}/100
             </span>
           </div>
 
@@ -144,13 +136,12 @@ export function CityDrawer({
           </div>
 
           <div className="metric-cell">
-            <span className="metric-label">Sazonalidade & Regularidade</span>
+            <span className="metric-label">Sazonalidade & Reg. chuva</span>
             <strong className="metric-value">
               {mun.dry} {mun.dry === 1 ? 'mês seco' : 'meses secos'}
             </strong>
             <span className="metric-sub">
-              IS {format1(mun.si)} · Reg. {formatInt(mun.st)}/100
-              {era5 ? ` · Rx1d ${formatInt(era5.rx1)} mm` : ''}
+              IS {format1(mun.si)} · Reg. {formatInt(mun.st)}/100 · Rx1d {formatInt(mun.rx1)} mm
             </span>
           </div>
         </div>
@@ -229,9 +220,18 @@ export function CityDrawer({
                   <td>{era5 ? `${formatInt(era5.rx1)} mm` : '…'}</td>
                 </tr>
                 <tr>
+                  <td>Reg. térmica / chuva</td>
+                  <td>
+                    {formatInt(compareMun.ts)} / {formatInt(compareMun.st)}
+                  </td>
+                  <td>
+                    {formatInt(mun.ts)} / {formatInt(mun.st)}
+                  </td>
+                </tr>
+                <tr>
                   <td>Altitude</td>
-                  <td>{compareEra5 ? `${formatInt(compareEra5.elev)} m` : '—'}</td>
-                  <td>{era5 ? `${formatInt(era5.elev)} m` : '…'}</td>
+                  <td>{compareEra5?.elev != null ? `${formatInt(compareEra5.elev)} m` : '—'}</td>
+                  <td>{era5?.elev != null ? `${formatInt(era5.elev)} m` : '—'}</td>
                 </tr>
               </tbody>
             </table>

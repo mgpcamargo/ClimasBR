@@ -260,7 +260,8 @@ export function buildVerdictText(mun: MunicipalitySummary, era5: Era5Climatology
       ? `Calor acima de 32 °C permaneceu raro (${format1(era5.h32r)} dias/ano em 2011–2025).`
       : `Os dias com máxima ≥ 32 °C passaram de ${format1(era5.h32e)}/ano (1981–1995) para ${format1(era5.h32r)}/ano (2011–2025).`;
 
-  return `Entre 1981 e 2025, ${mun.n} (${mun.uf}, ${formatInt(era5.elev)} m) teve temperatura média de ${format1(era5.tm)} °C, ${tempTrendDesc}, e chuva média de ${formatInt(mun.pa)} mm/ano, ${rainTrendDesc} e ${dryDesc}. ${hotDesc}`;
+  const elevPart = era5.elev != null ? `, ${formatInt(era5.elev)} m` : '';
+  return `Entre 1981 e 2025, ${mun.n} (${mun.uf}${elevPart}) teve temperatura média de ${format1(era5.tm)} °C, ${tempTrendDesc}, e chuva média de ${formatInt(mun.pa)} mm/ano, ${rainTrendDesc} e ${dryDesc}. ${hotDesc}`;
 }
 
 export function buildCityCsv(
