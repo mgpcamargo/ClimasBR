@@ -1,0 +1,15 @@
+# Raw & intermediate data / symlinks (primary datasets live in centralized Data Hub)
+/data/
+
+# Python environment
+.venv/
+__pycache__/
+*.pyc
+
+# Node / Vite build outputs
+web/node_modules/
+web/dist/
+
+# OS / Editor
+.DS_Store
+*.swp
