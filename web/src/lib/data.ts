@@ -103,7 +103,7 @@ export const MAP_LAYERS: LayerSpec[] = [
     group: 'fisica',
     prop: 'h32r',
     label: 'Dias Quentes (≥ 32 °C)',
-    shortLabel: 'Calor ≥ 32 °C',
+    shortLabel: '≥ 32 °C',
     unit: 'dias / ano (2011–25)',
     description:
       'Média anual recente (2011–2025) de dias com temperatura máxima igual ou superior a 32 °C.',

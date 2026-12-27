@@ -317,7 +317,7 @@ body,
 /* Reference Shortlist */
 .shortlist-panel {
   position: absolute;
-  top: 214px;
+  top: 192px;
   left: 14px;
   bottom: 186px;
   width: min(356px, calc(100vw - 28px));

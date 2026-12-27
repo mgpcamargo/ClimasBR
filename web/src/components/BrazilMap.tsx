@@ -25,9 +25,9 @@ const BRAZIL_BOUNDS: [[number, number], [number, number]] = [
 
 function getBrazilPadding(): maplibregl.PaddingOptions {
   if (typeof window !== 'undefined' && window.innerWidth <= 780) {
-    return { top: 196, right: 12, bottom: 118, left: 12 };
+    return { top: 188, right: 12, bottom: 118, left: 12 };
   }
-  return { top: 24, right: 28, bottom: 24, left: 388 };
+  return { top: 24, right: 24, bottom: 24, left: 380 };
 }
 
 const UF_LABELS: { uf: string; lon: number; lat: number }[] = [
@@ -138,13 +138,13 @@ export function BrazilMap({
           },
         ],
       },
-      center: [-52.8, -14.8],
-      zoom: 3.4,
-      minZoom: 2.8,
+      center: [-54.3, -14.2],
+      zoom: 3.3,
+      minZoom: 2.5,
       maxZoom: 11,
       maxBounds: [
-        [-94, -40],
-        [-20, 14],
+        [-130, -55],
+        [0, 28],
       ],
       attributionControl: false,
     });
@@ -282,12 +282,15 @@ export function BrazilMap({
     const map = mapRef.current;
     if (!map || !loadedRef.current || !flyTarget) return;
     const isDesktop = window.innerWidth > 780;
+    const openBetween = window.innerWidth > 1100;
     map.flyTo({
       center: [flyTarget.lon, flyTarget.lat],
       zoom: Math.max(map.getZoom(), flyTarget.zoom ?? 6.2),
-      padding: isDesktop
+      padding: openBetween
         ? { top: 24, bottom: 24, left: 370, right: 470 }
-        : { top: 140, bottom: Math.round(window.innerHeight * 0.55), left: 12, right: 12 },
+        : isDesktop
+          ? { top: 24, bottom: 24, left: 20, right: 470 }
+          : { top: 140, bottom: Math.round(window.innerHeight * 0.55), left: 12, right: 12 },
       duration: 700,
       essential: true,
     });
@@ -296,7 +299,8 @@ export function BrazilMap({
   const handleResetView = () => {
     const map = mapRef.current;
     if (!map || !loadedRef.current) return;
-    map.fitBounds(BRAZIL_BOUNDS, { padding: getBrazilPadding(), duration: 600 });
+    map.stop();
+    map.fitBounds(BRAZIL_BOUNDS, { padding: getBrazilPadding(), duration: 550 });
   };
 
   return (
