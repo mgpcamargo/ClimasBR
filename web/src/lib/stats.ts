@@ -10,14 +10,16 @@ const fmt2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumF
 export const formatInt = (v: number): string => fmt0.format(Math.round(v));
 export const format1 = (v: number): string => fmt1.format(v);
 export const format2 = (v: number): string => fmt2.format(v);
-export const formatSigned1 = (v: number): string => `${v >= 0 ? '+' : ''}${fmt1.format(v)}`;
-export const formatSigned2 = (v: number): string => `${v >= 0 ? '+' : ''}${fmt2.format(v)}`;
+export const formatSigned1 = (v: number): string =>
+  v >= 0 ? `+${fmt1.format(v)}` : `\u2212${fmt1.format(Math.abs(v))}`;
+export const formatSigned2 = (v: number): string =>
+  v >= 0 ? `+${fmt2.format(v)}` : `\u2212${fmt2.format(Math.abs(v))}`;
 
 export function formatPValue(p: number): string {
   if (p < 0.001) return 'p < 0,001';
   if (p < 0.01) return 'p < 0,01';
   if (p < 0.05) return `p = ${fmt2.format(p)}`;
-  return `p = ${fmt2.format(p)} (n.s.)`;
+  return `p = ${fmt2.format(p)}, n.s.`;
 }
 
 export function normalizeText(s: string): string {

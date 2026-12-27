@@ -55,7 +55,7 @@ export function Climograph({ chirps, era5, loadingEra5 }: Props) {
       <div className="chart-header">
         <div>
           <h3>Climograma médio (1981–2025)</h3>
-          <p className="chart-sub">Chuva mensal (CHIRPS v3.0) e temperatura (NASA POWER / MERRA-2)</p>
+          <p className="chart-sub">CHIRPS v3.0 (chuva) e NASA POWER MERRA-2 (temp.)</p>
         </div>
         {loadingEra5 && !era5 && <span className="inline-status">Carregando temperatura…</span>}
       </div>

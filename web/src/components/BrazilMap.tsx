@@ -18,6 +18,18 @@ interface Props {
   onHoverCity: (mun: MunicipalitySummary | null) => void;
 }
 
+const BRAZIL_BOUNDS: [[number, number], [number, number]] = [
+  [-74.0, -33.8],
+  [-34.7, 5.3],
+];
+
+function getBrazilPadding(): maplibregl.PaddingOptions {
+  if (typeof window !== 'undefined' && window.innerWidth <= 780) {
+    return { top: 196, right: 12, bottom: 118, left: 12 };
+  }
+  return { top: 24, right: 28, bottom: 24, left: 388 };
+}
+
 const UF_LABELS: { uf: string; lon: number; lat: number }[] = [
   { uf: 'AC', lon: -70.4, lat: -9.0 },
   { uf: 'AL', lon: -36.6, lat: -9.6 },
@@ -127,12 +139,12 @@ export function BrazilMap({
         ],
       },
       center: [-52.8, -14.8],
-      zoom: 3.7,
-      minZoom: 3.0,
+      zoom: 3.4,
+      minZoom: 2.8,
       maxZoom: 11,
       maxBounds: [
-        [-84, -39],
-        [-24, 11],
+        [-94, -40],
+        [-20, 14],
       ],
       attributionControl: false,
     });
@@ -141,6 +153,7 @@ export function BrazilMap({
 
     map.on('load', () => {
       loadedRef.current = true;
+      map.fitBounds(BRAZIL_BOUNDS, { padding: getBrazilPadding(), duration: 0 });
 
       map.addSource('muns', { type: 'geojson', data: munsGeoJson });
       map.addSource('ufs', { type: 'geojson', data: ufsGeoJson });
@@ -264,17 +277,39 @@ export function BrazilMap({
     map.setFilter('muns-compare', ['==', ['get', 'id'], compareId ?? '']);
   }, [selectedId, compareId]);
 
-  // Smooth flyTo on search / shortlist selection
+  // Smooth flyTo on search / shortlist selection, padded into open canvas between panels
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !loadedRef.current || !flyTarget) return;
+    const isDesktop = window.innerWidth > 780;
     map.flyTo({
       center: [flyTarget.lon, flyTarget.lat],
       zoom: Math.max(map.getZoom(), flyTarget.zoom ?? 6.2),
+      padding: isDesktop
+        ? { top: 24, bottom: 24, left: 370, right: 470 }
+        : { top: 140, bottom: Math.round(window.innerHeight * 0.55), left: 12, right: 12 },
       duration: 700,
       essential: true,
     });
   }, [flyTarget]);
 
-  return <div ref={containerRef} className="map-canvas" />;
+  const handleResetView = () => {
+    const map = mapRef.current;
+    if (!map || !loadedRef.current) return;
+    map.fitBounds(BRAZIL_BOUNDS, { padding: getBrazilPadding(), duration: 600 });
+  };
+
+  return (
+    <>
+      <div ref={containerRef} className="map-canvas" />
+      <button
+        type="button"
+        className="reset-view-btn"
+        onClick={handleResetView}
+        title="Enquadrar todo o Brasil"
+      >
+        Brasil
+      </button>
+    </>
+  );
 }

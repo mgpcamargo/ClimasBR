@@ -82,17 +82,17 @@ body,
 /* Top-Left Control Card */
 .top-bar {
   position: absolute;
-  top: 16px;
-  left: 16px;
+  top: 14px;
+  left: 14px;
   z-index: 10;
-  width: min(392px, calc(100vw - 32px));
+  width: min(356px, calc(100vw - 28px));
 }
 
 .brand-card {
   background: var(--bg-card);
   border: 1px solid var(--rule);
   border-radius: 8px;
-  padding: 14px 16px;
+  padding: 12px 14px;
   box-shadow: var(--shadow);
   backdrop-filter: blur(8px);
 }
@@ -299,8 +299,8 @@ body,
 .layer-btn-secondary {
   color: var(--ink-muted);
   background: var(--bg-paper);
-  font-size: 11px;
-  padding: 4px 7.5px;
+  font-size: 10.5px;
+  padding: 4px 6.5px;
 }
 
 .layer-btn:hover {
@@ -317,10 +317,10 @@ body,
 /* Reference Shortlist */
 .shortlist-panel {
   position: absolute;
-  top: 236px;
-  left: 16px;
-  bottom: 184px;
-  width: min(330px, calc(100vw - 32px));
+  top: 214px;
+  left: 14px;
+  bottom: 186px;
+  width: min(356px, calc(100vw - 28px));
   z-index: 9;
   background: var(--bg-card);
   border: 1px solid var(--rule);
@@ -411,14 +411,14 @@ body,
 /* Bottom-Left Legend */
 .legend-card {
   position: absolute;
-  left: 16px;
-  bottom: 16px;
+  left: 14px;
+  bottom: 14px;
   z-index: 10;
-  width: min(350px, calc(100vw - 74px));
+  width: min(356px, calc(100vw - 72px));
   background: var(--bg-card);
   border: 1px solid var(--rule);
   border-radius: 8px;
-  padding: 11px 14px;
+  padding: 11px 13px;
   box-shadow: var(--shadow);
   backdrop-filter: blur(8px);
 }
@@ -472,25 +472,46 @@ body,
   padding-top: 7px;
   border-top: 1px solid var(--rule);
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
+  flex-direction: column;
+  gap: 2px;
   font-size: 11.5px;
-  min-height: 22px;
+  min-height: 32px;
+  justify-content: center;
 }
 
 .hover-strip strong {
   color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-weight: 600;
+  line-height: 1.25;
 }
 
 .hover-strip span {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--ink-muted);
-  white-space: nowrap;
+  line-height: 1.3;
+}
+
+.reset-view-btn {
+  position: absolute;
+  right: 10px;
+  bottom: 78px;
+  z-index: 10;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: #ffffff;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(20, 24, 26, 0.12);
+}
+
+.reset-view-btn:hover {
+  background: var(--bg-subtle);
 }
 
 /* Right-Side City Drawer */
@@ -662,9 +683,13 @@ body,
 }
 
 .metric-sub {
-  margin-top: 3px;
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5px;
   font-family: var(--font-mono);
   font-size: 10.5px;
+  line-height: 1.35;
   color: var(--ink-muted);
 }
 

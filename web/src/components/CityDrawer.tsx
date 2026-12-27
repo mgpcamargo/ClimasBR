@@ -115,15 +115,17 @@ export function CityDrawer({
             <span className="metric-label">Temperatura média</span>
             <strong className="metric-value">{format1(mun.tm)} °C</strong>
             <span className="metric-sub">
-              {formatSigned2(mun.ttr)} °C/déc. · {formatPValue(mun.tpv)}
+              <span>{formatSigned2(mun.ttr)} °C/déc.</span>
+              <span>{formatPValue(mun.tpv)}</span>
             </span>
           </div>
 
           <div className="metric-cell">
-            <span className="metric-label">Calor (≥ 32 °C) & Reg. térmica</span>
+            <span className="metric-label">Calor (≥ 32 °C)</span>
             <strong className="metric-value">{format1(mun.h32r)} d/ano</strong>
             <span className="metric-sub">
-              era {format1(mun.h32e)} (1981–95) · Reg. {formatInt(mun.ts)}/100
+              <span>era {format1(mun.h32e)} (1981–95)</span>
+              <span>Reg. térmica {formatInt(mun.ts)}/100</span>
             </span>
           </div>
 
@@ -131,17 +133,19 @@ export function CityDrawer({
             <span className="metric-label">Chuva anual</span>
             <strong className="metric-value">{formatInt(mun.pa)} mm</strong>
             <span className="metric-sub">
-              {formatSigned1(mun.tr)}%/déc. · CV {format1(mun.cv)}%
+              <span>{formatSigned1(mun.tr)}%/déc.</span>
+              <span>CV {format1(mun.cv)}%</span>
             </span>
           </div>
 
           <div className="metric-cell">
-            <span className="metric-label">Sazonalidade & Reg. chuva</span>
+            <span className="metric-label">Sazonalidade & extremos</span>
             <strong className="metric-value">
               {mun.dry} {mun.dry === 1 ? 'mês seco' : 'meses secos'}
             </strong>
             <span className="metric-sub">
-              IS {format1(mun.si)} · Reg. {formatInt(mun.st)}/100 · Rx1d {formatInt(mun.rx1)} mm
+              <span>Reg. chuva {formatInt(mun.st)}/100</span>
+              <span>IS {format1(mun.si)} · Rx1d {formatInt(mun.rx1)} mm</span>
             </span>
           </div>
         </div>

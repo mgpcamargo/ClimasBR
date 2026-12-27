@@ -12,18 +12,18 @@ export const MAP_LAYERS: LayerSpec[] = [
     id: 'combinado',
     group: 'regularidade',
     prop: 'sub',
-    label: 'Clima Mais Sutil (Térmica + Chuva)',
+    label: 'Clima Mais Sutil',
     shortLabel: 'Clima mais sutil',
     unit: 'índice 0–100',
     description:
-      'Combina regularidade térmica (55%: temperatura amena, poucos dias ≥ 32 °C e baixo aquecimento) com regularidade pluviométrica (45%: baixo CV, pouca deriva e sazonalidade suave) em 1981–2025.',
-    sourceNote: 'NASA POWER (MERRA-2) + CHIRPS v3.0 · 1981–2025 · 5.570 municípios',
+      'Combina regularidade térmica (55%: média amena, pouco calor ≥ 32 °C e baixo aquecimento) com regularidade de chuva (45%: baixo CV, pouca deriva e sazonalidade suave) em 1981–2025.',
+    sourceNote: 'NASA POWER (MERRA-2) + CHIRPS v3.0 · 1981–2025',
     stops: [
-      { value: 30, color: '#a63e26', label: '30 (intenso)' },
+      { value: 30, color: '#a63e26', label: '30 · intenso' },
       { value: 48, color: '#dd9352', label: '48' },
       { value: 62, color: '#e8dba8', label: '62' },
       { value: 74, color: '#78b09c', label: '74' },
-      { value: 85, color: '#1d6352', label: '85+ (sutil)' },
+      { value: 85, color: '#1d6352', label: '85+ · sutil' },
     ],
   },
   {
@@ -34,14 +34,14 @@ export const MAP_LAYERS: LayerSpec[] = [
     shortLabel: 'Reg. térmica',
     unit: 'índice 0–100',
     description:
-      'Contraparte térmica da regularidade da chuva: combina média amena (~20,5 °C), baixa carga de calor (≥ 32 °C), menor taxa de aquecimento (1981–2025) e pequeno salto de dias quentes.',
-    sourceNote: 'NASA POWER (MERRA-2, 0,5°) · 1981–2025 · 5.570 municípios',
+      'Contraparte térmica da regularidade da chuva: combina média amena (~20,5 °C), baixa carga de calor (≥ 32 °C), menor aquecimento (1981–2025) e pequeno salto de dias quentes.',
+    sourceNote: 'NASA POWER (MERRA-2, 0,5°) · 1981–2025',
     stops: [
-      { value: 20, color: '#9e2f24', label: '20 (quente/deriva)' },
+      { value: 20, color: '#9e2f24', label: '20 · intenso' },
       { value: 42, color: '#dc854c', label: '42' },
       { value: 60, color: '#ebd9a6', label: '60' },
       { value: 76, color: '#79b2a4', label: '76' },
-      { value: 90, color: '#1f6461', label: '90+ (estável)' },
+      { value: 90, color: '#1f6461', label: '90+ · estável' },
     ],
   },
   {
@@ -53,13 +53,13 @@ export const MAP_LAYERS: LayerSpec[] = [
     unit: 'índice 0–100',
     description:
       'Combina baixa variabilidade interanual (CV), pouca deriva de longo prazo (1981–2025) e sazonalidade suave (índice de Walsh–Lawler).',
-    sourceNote: 'CHIRPS v3.0 (0,05°) · 1981–2025 · 5.570 municípios',
+    sourceNote: 'CHIRPS v3.0 (0,05°) · 1981–2025',
     stops: [
-      { value: 25, color: '#b4532a', label: '25 (errático)' },
+      { value: 25, color: '#b4532a', label: '25 · errático' },
       { value: 45, color: '#df9b56', label: '45' },
       { value: 60, color: '#e9d8a6', label: '60' },
       { value: 72, color: '#84b59f', label: '72' },
-      { value: 85, color: '#2b6e5b', label: '85+ (estável)' },
+      { value: 85, color: '#2b6e5b', label: '85+ · estável' },
     ],
   },
   {
@@ -103,7 +103,7 @@ export const MAP_LAYERS: LayerSpec[] = [
     group: 'fisica',
     prop: 'h32r',
     label: 'Dias Quentes (≥ 32 °C)',
-    shortLabel: 'Dias ≥ 32 °C',
+    shortLabel: 'Calor ≥ 32 °C',
     unit: 'dias / ano (2011–25)',
     description:
       'Média anual recente (2011–2025) de dias com temperatura máxima igual ou superior a 32 °C.',

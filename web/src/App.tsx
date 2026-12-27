@@ -279,7 +279,7 @@ export function App() {
             <input
               type="text"
               className="search-input"
-              placeholder="Buscar cidade (ex: Curitiba, Petrópolis)…"
+              placeholder="Buscar município (ex: Curitiba)…"
               value={query}
               onFocus={() => setSearchFocused(true)}
               onChange={(e) => {
