@@ -107,6 +107,33 @@ export function CityDrawer({
   const h32Display = activeStation ? activeDynStn?.h32 ?? null : dynMun.h32;
   const tsDisplay = activeStation ? activeDynStn?.ts ?? null : dynMun.ts;
 
+  const qualifyingNearby = useMemo(() => nearbyStations.filter((x) => x.dyn !== null), [nearbyStations]);
+  const nonQualifyingNearby = useMemo(() => nearbyStations.filter((x) => x.dyn === null), [nearbyStations]);
+
+  const renderStationPill = ({ station, dk, dyn }: NearbyStationItem) => {
+    const isAct = activeStationId === station.id;
+    const prefix = `${mun.n} – `;
+    const shortName = station.nm.startsWith(prefix) ? station.nm.slice(prefix.length) : station.nm;
+    return (
+      <button
+        type="button"
+        key={station.id}
+        role="tab"
+        aria-selected={isAct}
+        className={`stn-pill ${isAct ? 'active' : ''} ${!dyn ? 'stn-pill-muted' : ''}`}
+        onClick={() => onSelectSource(station.id)}
+      >
+        <strong>
+          Est. {shortName} ({station.id})
+        </strong>
+        <span>
+          {format1(dk)} km{station.alt != null ? ` · ${formatInt(station.alt)} m` : ''} ·{' '}
+          {dyn ? `${formatInt(dyn.h32)} d` : 'poucos anos'}
+        </span>
+      </button>
+    );
+  };
+
   return (
     <aside className="city-drawer" aria-label={`Climatologia de ${mun.n}`}>
       <header className="drawer-header">
@@ -167,6 +194,8 @@ export function CityDrawer({
           </div>
 
           <div className="station-pills" role="tablist" aria-label="Fonte de dados de temperatura">
+            {qualifyingNearby.map(renderStationPill)}
+
             <button
               type="button"
               role="tab"
@@ -180,29 +209,7 @@ export function CityDrawer({
               </span>
             </button>
 
-            {nearbyStations.map(({ station, dk, dyn }) => {
-              const isAct = activeStationId === station.id;
-              const prefix = `${mun.n} – `;
-              const shortName = station.nm.startsWith(prefix) ? station.nm.slice(prefix.length) : station.nm;
-              return (
-                <button
-                  type="button"
-                  key={station.id}
-                  role="tab"
-                  aria-selected={isAct}
-                  className={`stn-pill ${isAct ? 'active' : ''} ${!dyn ? 'stn-pill-muted' : ''}`}
-                  onClick={() => onSelectSource(station.id)}
-                >
-                  <strong>
-                    Est. {shortName} ({station.id})
-                  </strong>
-                  <span>
-                    {format1(dk)} km{station.alt != null ? ` · ${formatInt(station.alt)} m` : ''} ·{' '}
-                    {dyn ? `${formatInt(dyn.h32)} d` : 'poucos anos'}
-                  </span>
-                </button>
-              );
-            })}
+            {nonQualifyingNearby.map(renderStationPill)}
           </div>
         </section>
 
@@ -401,9 +408,12 @@ export function CityDrawer({
                 </p>
               )}
               <p>
-                <strong>Limites:</strong> mesmo a 0,1°, microclimas urbanos ou de serra íngreme (ex.: Forte de
-                Copacabana vs. Vila Militar no Rio) variam dentro do município — use o seletor de estações acima para
-                comparar medições pontuais. Estabilidade histórica não substitui projeções CMIP6 nem mapas locais de
+                <strong>Limites e priorização de estações:</strong> sempre que há termômetro real qualificado na janela
+                ativa a até 15 km (com guarda térmica acima de 6 km para evitar misturar serra e baixada), o painel abre
+                prioritariamente na medição direta, mantendo a sede BR-DWGD 0,1° a um clique. A regularidade térmica
+                penaliza simetricamente tanto aquecimento quanto deslocamentos bruscos de rede na grade interpolada.
+                Mesmo a 0,1°, microclimas urbanos ou de relevo íngreme (ex.: Forte de Copacabana vs. Saúde no Rio)
+                variam dentro do município. Estabilidade histórica não substitui projeções CMIP6 nem mapas locais de
                 inundação/deslizamento.
               </p>
             </div>

@@ -78,7 +78,7 @@ function buildFeatureStateColorExpr(layerId: MapLayerId): maplibregl.ExpressionS
 function buildStationColorExpr(layerId: MapLayerId): maplibregl.ExpressionSpecification | string {
   const spec = MAP_LAYERS.find((l) => l.id === layerId)!;
   if (!spec.stationColorMetric) {
-    return '#1d5b4c';
+    return '#596066';
   }
   const stopsExpr: unknown[] = ['interpolate', ['linear'], ['get', 'sv']];
   for (const stop of spec.stops) {
@@ -156,7 +156,10 @@ export function BrazilMap({
       if (!sm) continue;
       if (spec.needsTrend && !sm.hasTrend) continue;
       let sv: number | null = null;
-      if (spec.stationColorMetric === 'h32') sv = sm.h32;
+      if (activeLayer === 'combinado') {
+        const mDyn = munMetrics.get(s.mid);
+        sv = sm.ts !== null && mDyn ? Number((0.55 * sm.ts + 0.45 * mDyn.st).toFixed(1)) : null;
+      } else if (spec.stationColorMetric === 'h32') sv = sm.h32;
       else if (spec.stationColorMetric === 'ts') sv = sm.ts;
       else if (spec.stationColorMetric === 'ttr') sv = sm.ttr;
       else if (spec.stationColorMetric === 'tm') sv = sm.tm;
@@ -168,7 +171,7 @@ export function BrazilMap({
       });
     }
     return { type: 'FeatureCollection', features };
-  }, [stations, stationMetrics, activeLayer]);
+  }, [stations, stationMetrics, munMetrics, activeLayer]);
 
   const onSelectRef = useRef(onSelectCity);
   const onHoverRef = useRef(onHoverTarget);
@@ -288,10 +291,10 @@ export function BrazilMap({
           visibility: showStationsOverlay ? 'visible' : 'none',
         },
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 3.2, 4.0, 6, 5.8, 9, 8.2],
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 3.2, 3.6, 6, 5.6, 9, 8.0],
           'circle-color': buildStationColorExpr(activeLayer),
           'circle-stroke-color': '#141618',
-          'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 3.2, 1.0, 7, 1.5],
+          'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 3.2, 0.85, 7, 1.4],
           'circle-opacity': 0.96,
         },
       });
@@ -322,7 +325,7 @@ export function BrazilMap({
         }
         const munFeats = map.queryRenderedFeatures(e.point, { layers: ['muns-fill'] });
         const mid = munFeats[0]?.properties?.id ? String(munFeats[0].properties.id) : null;
-        if (mid) onSelectRef.current(mid, null);
+        if (mid) onSelectRef.current(mid);
       });
 
       map.on('mousemove', (e) => {

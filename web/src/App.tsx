@@ -28,7 +28,7 @@ export function App() {
   const [startYear, setStartYear] = useState(1981);
   const [endYear, setEndYear] = useState(2025);
   const [activeLayer, setActiveLayer] = useState<MapLayerId>('combinado');
-  const [showStationsOverlay, setShowStationsOverlay] = useState(false);
+  const [showStationsOverlay, setShowStationsOverlay] = useState(true);
   const [showShortlist, setShowShortlist] = useState(false);
 
   const [selectedMunId, setSelectedMunId] = useState<string | null>(null);
@@ -161,14 +161,34 @@ export function App() {
     return [...starts, ...contains].slice(0, 8);
   }, [query, searchable]);
 
+  const currentLayerSpec = MAP_LAYERS.find((l) => l.id === activeLayer)!;
+  const rankingUsesStations = showStationsOverlay && Boolean(currentLayerSpec.stationColorMetric);
+
   // Top 15 ranking (reacts live to both [startYear, endYear] AND activeLayer AND Estações toggle)
   const rankedList = useMemo(() => {
-    if (showStationsOverlay) {
+    if (rankingUsesStations) {
       const items = stations
-        .map((s) => ({ s, sm: stationMetrics.get(s.id) }))
-        .filter((x): x is { s: ObservedStation; sm: NonNullable<ReturnType<typeof stationMetrics.get>> } => !!x.sm);
-      if (activeLayer === 'calor32') items.sort((a, b) => a.sm.h32 - b.sm.h32);
-      else if (activeLayer === 'aquecimento') {
+        .map((s) => {
+          const sm = stationMetrics.get(s.id);
+          if (!sm) return null;
+          const mDyn = munMetrics.get(s.mid);
+          const sub = sm.ts !== null && mDyn ? Number((0.55 * sm.ts + 0.45 * mDyn.st).toFixed(1)) : null;
+          return { s, sm, sub };
+        })
+        .filter((x): x is { s: ObservedStation; sm: ComputedStationMetrics; sub: number | null } => x !== null);
+
+      if (activeLayer === 'calor32') {
+        items.sort((a, b) => a.sm.h32 - b.sm.h32);
+        return items.slice(0, 15).map((x) => ({
+          id: x.s.id,
+          munId: x.s.mid,
+          stnId: x.s.id,
+          name: x.s.nm,
+          uf: x.s.uf,
+          stat: `${format1(x.sm.h32)} d · ${format1(x.sm.tm)}°`,
+        }));
+      }
+      if (activeLayer === 'aquecimento') {
         return items
           .filter((x) => x.sm.hasTrend && x.sm.ttr !== null)
           .sort((a, b) => (a.sm.ttr ?? 99) - (b.sm.ttr ?? 99))
@@ -181,20 +201,33 @@ export function App() {
             uf: x.s.uf,
             stat: `${formatSigned2(x.sm.ttr!)}°/déc. · ${format1(x.sm.tm)}°`,
           }));
-      } else {
-        items.sort((a, b) => (b.sm.ts ?? -1) - (a.sm.ts ?? -1));
       }
-      return items.slice(0, 15).map((x) => ({
-        id: x.s.id,
-        munId: x.s.mid,
-        stnId: x.s.id,
-        name: x.s.nm,
-        uf: x.s.uf,
-        stat:
-          activeLayer === 'calor32'
-            ? `${format1(x.sm.h32)} d · ${format1(x.sm.tm)}°`
-            : `${x.sm.ts !== null ? formatInt(x.sm.ts) : '—'} · ${format1(x.sm.tm)}°`,
-      }));
+      if (activeLayer === 'combinado') {
+        return items
+          .filter((x) => x.sub !== null)
+          .sort((a, b) => (b.sub ?? -1) - (a.sub ?? -1))
+          .slice(0, 15)
+          .map((x) => ({
+            id: x.s.id,
+            munId: x.s.mid,
+            stnId: x.s.id,
+            name: x.s.nm,
+            uf: x.s.uf,
+            stat: `${formatInt(x.sub!)} · ${format1(x.sm.tm)}°`,
+          }));
+      }
+      return items
+        .filter((x) => x.sm.ts !== null)
+        .sort((a, b) => (b.sm.ts ?? -1) - (a.sm.ts ?? -1))
+        .slice(0, 15)
+        .map((x) => ({
+          id: x.s.id,
+          munId: x.s.mid,
+          stnId: x.s.id,
+          name: x.s.nm,
+          uf: x.s.uf,
+          stat: `${formatInt(x.sm.ts!)} · ${format1(x.sm.tm)}°`,
+        }));
     }
 
     const rows = municipalities
@@ -222,9 +255,13 @@ export function App() {
             ? `${formatSigned2(d.ttr)}°/déc.`
             : activeLayer === 'reg_chuva'
               ? `${formatInt(d.st)} · ${formatInt(d.pa)} mm`
-              : `${formatInt(d.sub)} · ${format1(d.tm)}°`,
+              : activeLayer === 'tend_chuva' && d.tr !== null
+                ? `${formatSigned1(d.tr)}%/déc.`
+                : activeLayer === 'secos'
+                  ? `${m.dry} ${m.dry === 1 ? 'mês' : 'meses'} · ${formatInt(d.pa)} mm`
+                  : `${formatInt(d.sub)} · ${format1(d.tm)}°`,
     }));
-  }, [showStationsOverlay, stations, stationMetrics, municipalities, munMetrics, activeLayer]);
+  }, [rankingUsesStations, stations, stationMetrics, municipalities, munMetrics, activeLayer]);
 
   const selectedMun = selectedMunId ? munById.get(selectedMunId) ?? null : null;
   const selectedDynMun = selectedMun ? munMetrics.get(selectedMun.id) ?? null : null;
@@ -275,15 +312,31 @@ export function App() {
   }, [selectedMun]);
 
   const selectCity = useCallback(
-    (munId: string, stationId: string | null = null, shouldFly = false) => {
+    (munId: string, stationId?: string | null, shouldFly = false) => {
       const m = munById.get(munId);
       if (!m) return;
+      let resolvedStationId: string | null;
+      if (stationId === undefined) {
+        // Prioritize nearest qualifying real thermometer within 15 km for the active [startYear, endYear] window.
+        // Guard against steep escarpment mismatches beyond 6 km (e.g., lowland Xerém 22 m vs. Petrópolis 838 m).
+        const dynMun = munMetrics.get(munId);
+        const bestRef = m.stns.find((ref) => {
+          if (ref.dk > 15) return false;
+          const sm = stationMetrics.get(ref.id);
+          if (!sm) return false;
+          if (ref.dk <= 6) return true;
+          return !dynMun || Math.abs(sm.tm - dynMun.tm) <= 1.8;
+        });
+        resolvedStationId = bestRef ? bestRef.id : null;
+      } else {
+        resolvedStationId = stationId;
+      }
       setSelectedMunId(munId);
-      setSelectedStationId(stationId);
+      setSelectedStationId(resolvedStationId);
       setQuery('');
       setSearchFocused(false);
       if (shouldFly) {
-        const stn = stationId ? stnById.get(stationId) : undefined;
+        const stn = resolvedStationId ? stnById.get(resolvedStationId) : undefined;
         setFlyTarget((prev) => ({
           lon: stn ? stn.lon : m.lon,
           lat: stn ? stn.lat : m.lat,
@@ -292,10 +345,9 @@ export function App() {
         }));
       }
     },
-    [munById, stnById]
+    [munById, stnById, munMetrics, stationMetrics]
   );
 
-  const currentLayerSpec = MAP_LAYERS.find((l) => l.id === activeLayer)!;
   const regLayers = MAP_LAYERS.filter((l) => l.group === 'regularidade');
   const physLayers = MAP_LAYERS.filter((l) => l.group === 'fisica');
   const compareMun = compareMunId ? munById.get(compareMunId) ?? null : null;
@@ -383,7 +435,7 @@ export function App() {
         selectedStationId={selectedStationId}
         compareMunId={compareMunId}
         flyTarget={flyTarget}
-        onSelectCity={(mid, sid) => selectCity(mid, sid ?? null, false)}
+        onSelectCity={(mid, sid) => selectCity(mid, sid, false)}
         onHoverTarget={setHoverTarget}
       />
 
@@ -427,7 +479,7 @@ export function App() {
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && searchResults.length > 0) {
-                  selectCity(searchResults[0].id, null, true);
+                  selectCity(searchResults[0].id, undefined, true);
                 } else if (e.key === 'Escape') {
                   setSearchFocused(false);
                 }
@@ -450,7 +502,7 @@ export function App() {
                         type="button"
                         key={m.id}
                         className="search-item"
-                        onClick={() => selectCity(m.id, null, true)}
+                        onClick={() => selectCity(m.id, undefined, true)}
                       >
                         <span className="search-name">
                           {m.n} <span className="search-uf">{m.uf}</span>
@@ -519,7 +571,7 @@ export function App() {
           <div className="shortlist-head">
             <div>
               <h2>
-                {showStationsOverlay ? 'Top 15 estações reais' : 'Top 15 municípios'} ({startYear}–{endYear})
+                {rankingUsesStations ? 'Top 15 estações reais' : 'Top 15 municípios'} ({startYear}–{endYear})
               </h2>
               <p>Ordenado por: {currentLayerSpec.shortLabel}</p>
             </div>
@@ -538,7 +590,7 @@ export function App() {
                 type="button"
                 key={row.id}
                 className={`shortlist-row ${selectedMunId === row.munId ? 'active' : ''}`}
-                onClick={() => selectCity(row.munId, row.stnId, true)}
+                onClick={() => selectCity(row.munId, row.stnId ?? undefined, true)}
               >
                 <span className="sl-rank">{idx + 1}</span>
                 <span className="sl-city">

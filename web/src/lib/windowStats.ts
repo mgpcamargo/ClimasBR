@@ -250,15 +250,15 @@ export function recomputeMunicipalitiesForWindow(
       ? 100 * (0.40 * cCv + 0.35 * (1 - clamp01(Math.abs(trPct!) / 12)) + 0.25 * cSi)
       : 100 * (0.62 * cCv + 0.38 * cSi);
 
-    // Thermal regularity (0-100): mild Tmean + low heat >=32 C + low warming + small heat jump
+    // Thermal regularity (0-100): mild Tmean + low heat >=32 C + symmetric drift & shift penalties
     const cTemp = 1 - clamp01(Math.abs(tm - 20.5) / 8.5);
     const cHot = 1 - clamp01(h32Last / 120);
     const ts = allowTrend
       ? 100 *
         (0.30 * cTemp +
           0.30 * cHot +
-          0.25 * (1 - clamp01((ttrDec! - 0.08) / 0.42)) +
-          0.15 * (1 - clamp01(Math.max(0, h32Last - h32First) / 45)))
+          0.25 * (1 - clamp01((Math.abs(ttrDec!) - 0.08) / 0.42)) +
+          0.15 * (1 - clamp01(Math.abs(h32Last - h32First) / 30)))
       : 100 * (0.48 * cTemp + 0.52 * cHot);
 
     const sub = 0.55 * ts + 0.45 * st;
@@ -360,8 +360,8 @@ export function recomputeStationsForWindow(
 
       const cTemp = 1 - clamp01(Math.abs(tm - 20.5) / 8.5);
       const cHot = 1 - clamp01(h32Last / 120);
-      const cWarm = 1 - clamp01((ttr - 0.08) / 0.42);
-      const cJump = 1 - clamp01(Math.max(0, h32Last - h32First) / 45);
+      const cWarm = 1 - clamp01((Math.abs(ttr) - 0.08) / 0.42);
+      const cJump = 1 - clamp01(Math.abs(h32Last - h32First) / 30);
       ts = Number((100 * (0.30 * cTemp + 0.30 * cHot + 0.25 * cWarm + 0.15 * cJump)).toFixed(1));
     }
 

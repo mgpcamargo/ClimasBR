@@ -69,7 +69,7 @@ export const MAP_LAYERS: LayerSpec[] = [
     unit: 'dias / ano',
     stationColorMetric: 'h32',
     description:
-      'Média anual de dias com temperatura máxima ≥ 32 °C no período selecionado (BR-DWGD 0,1° — ative “Estações” para ver os termômetros diretos).',
+      'Média anual de dias com temperatura máxima ≥ 32 °C no período selecionado (BR-DWGD 0,1° com termômetros diretos sobrepostos; alterne em “Estações”).',
     sourceNote: 'BR-DWGD v3.2.4 (0,1°) · dias/ano ≥ 32 °C',
     stops: [
       { value: 0, color: '#216e60', label: '0' },

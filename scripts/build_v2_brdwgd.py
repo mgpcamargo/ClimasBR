@@ -45,10 +45,16 @@ KNOWN_STN_LABELS: dict[str, str] = {
     "A602": "Rio de Janeiro – Marambaia",
     "83781": "São Paulo – Mirante de Santana",
     "A701": "São Paulo – Mirante de Santana (Aut.)",
+    "83587": "Belo Horizonte – Santo Agostinho",
+    "83967": "Porto Alegre – Jardim Botânico",
     "83842": "Curitiba – Bacacheri",
     "A807": "Curitiba (Aut.)",
+    "A806": "Florianópolis – São José",
     "83714": "Campos do Jordão",
     "A706": "Campos do Jordão (Aut.)",
+    "83692": "Juiz de Fora – UFJF",
+    "83914": "Passo Fundo",
+    "83985": "Pelotas",
 }
 
 
@@ -517,8 +523,8 @@ def main() -> None:
         ts = round(100.0 * (
             0.30 * (1.0 - min(max(abs(tm - 20.5) / 8.5, 0.0), 1.0))
             + 0.30 * (1.0 - min(max(h32_r / 120.0, 0.0), 1.0))
-            + 0.25 * (1.0 - min(max((ttr - 0.08) / 0.42, 0.0), 1.0))
-            + 0.15 * (1.0 - min(max(max(0.0, h32_r - h32_e) / 45.0, 0.0), 1.0))
+            + 0.25 * (1.0 - min(max((abs(ttr) - 0.08) / 0.42, 0.0), 1.0))
+            + 0.15 * (1.0 - min(max(abs(h32_r - h32_e) / 30.0, 0.0), 1.0))
         ), 1)
         sub = round(0.55 * ts + 0.45 * st, 1)
 
