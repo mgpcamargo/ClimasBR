@@ -1,43 +1,43 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ListOrdered, Search, X } from 'lucide-react';
+import { ListOrdered, MapPin, Search, X } from 'lucide-react';
 import type {
-  BenchmarkCity,
-  ChirpsSeries,
-  Era5Climatology,
   MapLayerId,
+  MunicipalityMonthly,
   MunicipalitySummary,
+  ObservedStation,
+  ValidationSummary,
 } from './types';
-import {
-  MAP_LAYERS,
-  fetchLiveYtd2026,
-  loadCityFullSeries,
-  loadInitialData,
-} from './lib/data';
+import type { AnnualCubes, ComputedStationMetrics } from './lib/windowStats';
+import { recomputeMunicipalitiesForWindow, recomputeStationsForWindow } from './lib/windowStats';
+import { MAP_LAYERS, loadInitialData, loadMunMonthly, sliceMunAnnual } from './lib/data';
 import { format1, formatInt, formatSigned1, formatSigned2, normalizeText } from './lib/stats';
 import { BrazilMap } from './components/BrazilMap';
 import { CityDrawer } from './components/CityDrawer';
+import { YearSlider } from './components/YearSlider';
 
 export function App() {
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [municipalities, setMunicipalities] = useState<MunicipalitySummary[]>([]);
-  const [benchmarks, setBenchmarks] = useState<BenchmarkCity[]>([]);
+  const [validation, setValidation] = useState<ValidationSummary | null>(null);
+  const [stations, setStations] = useState<ObservedStation[]>([]);
+  const [cubes, setCubes] = useState<AnnualCubes | null>(null);
   const [ufsGeoJson, setUfsGeoJson] = useState<GeoJSON.FeatureCollection | null>(null);
   const [topoJson, setTopoJson] = useState<Record<string, unknown> | null>(null);
 
+  const [startYear, setStartYear] = useState(1981);
+  const [endYear, setEndYear] = useState(2025);
   const [activeLayer, setActiveLayer] = useState<MapLayerId>('combinado');
+  const [showStationsOverlay, setShowStationsOverlay] = useState(false);
   const [showShortlist, setShowShortlist] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [hoveredMun, setHoveredMun] = useState<MunicipalitySummary | null>(null);
+
+  const [selectedMunId, setSelectedMunId] = useState<string | null>(null);
+  const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
+  const [hoverTarget, setHoverTarget] = useState<{ mun?: MunicipalitySummary; stn?: ObservedStation } | null>(null);
   const [flyTarget, setFlyTarget] = useState<{ lon: number; lat: number; zoom?: number; seq: number } | null>(null);
 
-  const [chirpsSeries, setChirpsSeries] = useState<ChirpsSeries | null>(null);
-  const [era5, setEra5] = useState<Era5Climatology | null>(null);
-  const [loadingEra5, setLoadingEra5] = useState(false);
-  const [era5Error, setEra5Error] = useState<string | null>(null);
-
-  const [compareId, setCompareId] = useState<string | null>(null);
-  const [compareEra5, setCompareEra5] = useState<Era5Climatology | null>(null);
+  const [monthly, setMonthly] = useState<MunicipalityMonthly | null>(null);
+  const [compareMunId, setCompareMunId] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -49,7 +49,9 @@ export function App() {
       .then((res) => {
         if (!alive) return;
         setMunicipalities(res.municipalities);
-        setBenchmarks(res.benchmarks);
+        setValidation(res.validation);
+        setStations(res.stations);
+        setCubes(res.cubes);
         setUfsGeoJson(res.ufsGeoJson);
         setTopoJson(res.topoJson);
         setLoading(false);
@@ -74,11 +76,67 @@ export function App() {
     return () => window.removeEventListener('mousedown', onDown);
   }, []);
 
-  const byId = useMemo(() => {
+  const { munById, munIdxById } = useMemo(() => {
     const m = new Map<string, MunicipalitySummary>();
-    for (const item of municipalities) m.set(item.id, item);
-    return m;
+    const idx = new Map<string, number>();
+    municipalities.forEach((item, i) => {
+      m.set(item.id, item);
+      idx.set(item.id, i);
+    });
+    return { munById: m, munIdxById: idx };
   }, [municipalities]);
+
+  const stnById = useMemo(() => {
+    const m = new Map<string, ObservedStation>();
+    for (const s of stations) m.set(s.id, s);
+    return m;
+  }, [stations]);
+
+  // Dynamically recompute ALL 5,570 municipalities + ALL qualifying observed stations for [startYear, endYear]
+  const munMetrics = useMemo(() => {
+    if (!cubes || municipalities.length === 0) return new Map();
+    if (startYear === 1981 && endYear === 2025) {
+      const m = new Map();
+      for (const r of municipalities) {
+        m.set(r.id, {
+          pa: r.pa,
+          cv: r.cv,
+          tr: r.tr,
+          st: r.st,
+          tm: r.tm,
+          h32: r.h32,
+          h32First: r.h32e,
+          h32Last: r.h32r,
+          ttr: r.ttr,
+          rx1: r.rx1,
+          ts: r.ts,
+          sub: r.sub,
+        });
+      }
+      return m;
+    }
+    return recomputeMunicipalitiesForWindow(municipalities, cubes, startYear, endYear);
+  }, [municipalities, cubes, startYear, endYear]);
+
+  const stationMetrics = useMemo(
+    () => recomputeStationsForWindow(stations, startYear, endYear),
+    [stations, startYear, endYear]
+  );
+
+  const trendStationCount = useMemo(() => {
+    let c = 0;
+    for (const sm of stationMetrics.values()) if (sm.hasTrend) c++;
+    return c;
+  }, [stationMetrics]);
+
+  // If user shrinks slider below 10 years while on a trend-only layer, switch cleanly to >=32 C
+  const span = endYear - startYear + 1;
+  useEffect(() => {
+    const spec = MAP_LAYERS.find((l) => l.id === activeLayer);
+    if (span < 10 && spec?.needsTrend) {
+      setActiveLayer('calor32');
+    }
+  }, [span, activeLayer]);
 
   const searchable = useMemo(
     () =>
@@ -96,135 +154,207 @@ export function App() {
     const starts: MunicipalitySummary[] = [];
     const contains: MunicipalitySummary[] = [];
     for (const row of searchable) {
-      if (row.nameKey.startsWith(q)) {
-        starts.push(row.item);
-      } else if (row.key.includes(q)) {
-        contains.push(row.item);
-      }
+      if (row.nameKey.startsWith(q)) starts.push(row.item);
+      else if (row.key.includes(q)) contains.push(row.item);
       if (starts.length >= 8 && starts.length + contains.length >= 12) break;
     }
     return [...starts, ...contains].slice(0, 8);
   }, [query, searchable]);
 
-  // Sort the 63 reference cities dynamically by the active vision
-  const rankedBenchmarks = useMemo(() => {
-    const copy = [...benchmarks];
-    if (activeLayer === 'reg_termica') copy.sort((a, b) => b.ts - a.ts);
-    else if (activeLayer === 'reg_chuva') copy.sort((a, b) => b.st - a.st);
-    else if (activeLayer === 'aquecimento') copy.sort((a, b) => a.ttr - b.ttr);
-    else if (activeLayer === 'calor32') copy.sort((a, b) => a.h32r - b.h32r);
-    else if (activeLayer === 'tend_chuva') copy.sort((a, b) => Math.abs(a.ptr) - Math.abs(b.ptr));
-    else copy.sort((a, b) => b.sub - a.sub);
-    return copy;
-  }, [benchmarks, activeLayer]);
+  // Top 15 ranking (reacts live to both [startYear, endYear] AND activeLayer AND Estações toggle)
+  const rankedList = useMemo(() => {
+    if (showStationsOverlay) {
+      const items = stations
+        .map((s) => ({ s, sm: stationMetrics.get(s.id) }))
+        .filter((x): x is { s: ObservedStation; sm: NonNullable<ReturnType<typeof stationMetrics.get>> } => !!x.sm);
+      if (activeLayer === 'calor32') items.sort((a, b) => a.sm.h32 - b.sm.h32);
+      else if (activeLayer === 'aquecimento') {
+        return items
+          .filter((x) => x.sm.hasTrend && x.sm.ttr !== null)
+          .sort((a, b) => (a.sm.ttr ?? 99) - (b.sm.ttr ?? 99))
+          .slice(0, 15)
+          .map((x) => ({
+            id: x.s.id,
+            munId: x.s.mid,
+            stnId: x.s.id,
+            name: x.s.nm,
+            uf: x.s.uf,
+            stat: `${formatSigned2(x.sm.ttr!)}°/déc. · ${format1(x.sm.tm)}°`,
+          }));
+      } else {
+        items.sort((a, b) => (b.sm.ts ?? -1) - (a.sm.ts ?? -1));
+      }
+      return items.slice(0, 15).map((x) => ({
+        id: x.s.id,
+        munId: x.s.mid,
+        stnId: x.s.id,
+        name: x.s.nm,
+        uf: x.s.uf,
+        stat:
+          activeLayer === 'calor32'
+            ? `${format1(x.sm.h32)} d · ${format1(x.sm.tm)}°`
+            : `${x.sm.ts !== null ? formatInt(x.sm.ts) : '—'} · ${format1(x.sm.tm)}°`,
+      }));
+    }
 
-  const selectedMun = selectedId ? byId.get(selectedId) ?? null : null;
-  const compareMun = compareId ? byId.get(compareId) ?? null : null;
-  const currentLayerSpec = MAP_LAYERS.find((l) => l.id === activeLayer)!;
-  const regLayers = MAP_LAYERS.filter((l) => l.group === 'regularidade');
-  const physLayers = MAP_LAYERS.filter((l) => l.group === 'fisica');
+    const rows = municipalities
+      .map((m) => ({ m, d: munMetrics.get(m.id) }))
+      .filter((x) => !!x.d);
 
-  // Instant load of BOTH CHIRPS v3.0 & NASA POWER MERRA-2 1981-2025 series from local state shard,
-  // plus lightweight optional background fetch of 2026 YTD + elevation
+    if (activeLayer === 'reg_termica') rows.sort((a, b) => b.d.ts - a.d.ts);
+    else if (activeLayer === 'reg_chuva') rows.sort((a, b) => b.d.st - a.d.st);
+    else if (activeLayer === 'calor32') rows.sort((a, b) => a.d.h32 - b.d.h32);
+    else if (activeLayer === 'aquecimento') rows.sort((a, b) => (a.d.ttr ?? 99) - (b.d.ttr ?? 99));
+    else if (activeLayer === 'tend_chuva') rows.sort((a, b) => Math.abs(a.d.tr ?? 99) - Math.abs(b.d.tr ?? 99));
+    else if (activeLayer === 'secos') rows.sort((a, b) => a.m.dry - b.m.dry || b.d.st - a.d.st);
+    else rows.sort((a, b) => b.d.sub - a.d.sub);
+
+    return rows.slice(0, 15).map(({ m, d }) => ({
+      id: m.id,
+      munId: m.id,
+      stnId: null as string | null,
+      name: m.n,
+      uf: m.uf,
+      stat:
+        activeLayer === 'calor32'
+          ? `${format1(d.h32)} d · ${format1(d.tm)}°`
+          : activeLayer === 'aquecimento' && d.ttr !== null
+            ? `${formatSigned2(d.ttr)}°/déc.`
+            : activeLayer === 'reg_chuva'
+              ? `${formatInt(d.st)} · ${formatInt(d.pa)} mm`
+              : `${formatInt(d.sub)} · ${format1(d.tm)}°`,
+    }));
+  }, [showStationsOverlay, stations, stationMetrics, municipalities, munMetrics, activeLayer]);
+
+  const selectedMun = selectedMunId ? munById.get(selectedMunId) ?? null : null;
+  const selectedDynMun = selectedMun ? munMetrics.get(selectedMun.id) ?? null : null;
+  const selectedAnnual = useMemo(() => {
+    if (!selectedMun || !cubes) return null;
+    const idx = munIdxById.get(selectedMun.id);
+    return idx !== undefined ? sliceMunAnnual(cubes, idx) : null;
+  }, [selectedMun, cubes, munIdxById]);
+
+  const nearbyStations = useMemo(() => {
+    if (!selectedMun) return [];
+    const items: { station: ObservedStation; dk: number; dyn: ComputedStationMetrics | null }[] = [];
+    for (const ref of selectedMun.stns) {
+      const station = stnById.get(ref.id);
+      if (station) {
+        items.push({ station, dk: ref.dk, dyn: stationMetrics.get(station.id) ?? null });
+      }
+    }
+
+    if (selectedStationId && !items.some((x) => x.station.id === selectedStationId)) {
+      const s = stnById.get(selectedStationId);
+      if (s) {
+        const dk =
+          Math.round(
+            Math.hypot(
+              (s.lat - selectedMun.lat) * 111,
+              (s.lon - selectedMun.lon) * 111 * Math.cos((selectedMun.lat * Math.PI) / 180)
+            ) * 10
+          ) / 10;
+        items.unshift({ station: s, dk, dyn: stationMetrics.get(s.id) ?? null });
+      }
+    }
+    return items;
+  }, [selectedMun, selectedStationId, stnById, stationMetrics]);
+
   useEffect(() => {
     if (!selectedMun) {
-      setChirpsSeries(null);
-      setEra5(null);
-      setEra5Error(null);
-      setLoadingEra5(false);
+      setMonthly(null);
       return;
     }
     let cancelled = false;
-    setEra5Error(null);
-    setLoadingEra5(true);
-
-    loadCityFullSeries(selectedMun)
-      .then(({ chirps, thermal }) => {
-        if (cancelled) return;
-        setChirpsSeries(chirps);
-        setEra5(thermal);
-        setLoadingEra5(false);
-
-        fetchLiveYtd2026(selectedMun).then((extra) => {
-          if (cancelled) return;
-          if (extra.elev != null || extra.ytd2026) {
-            setEra5((prev) =>
-              prev && prev.id === selectedMun.id
-                ? {
-                    ...prev,
-                    ...(extra.elev != null ? { elev: extra.elev } : {}),
-                    ...(extra.ytd2026 ? { ytd2026: extra.ytd2026 } : {}),
-                  }
-                : prev
-            );
-          }
-        });
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setEra5Error(err instanceof Error ? err.message : 'erro ao carregar série');
-          setLoadingEra5(false);
-        }
-      });
-
+    loadMunMonthly(selectedMun.uf, selectedMun.id).then((res) => {
+      if (!cancelled) setMonthly(res);
+    });
     return () => {
       cancelled = true;
     };
   }, [selectedMun]);
 
   const selectCity = useCallback(
-    (id: string, shouldFly = false) => {
-      const m = byId.get(id);
+    (munId: string, stationId: string | null = null, shouldFly = false) => {
+      const m = munById.get(munId);
       if (!m) return;
-      setSelectedId(id);
+      setSelectedMunId(munId);
+      setSelectedStationId(stationId);
       setQuery('');
       setSearchFocused(false);
       if (shouldFly) {
-        setFlyTarget((prev) => ({ lon: m.lon, lat: m.lat, zoom: 6.4, seq: (prev?.seq ?? 0) + 1 }));
+        const stn = stationId ? stnById.get(stationId) : undefined;
+        setFlyTarget((prev) => ({
+          lon: stn ? stn.lon : m.lon,
+          lat: stn ? stn.lat : m.lat,
+          zoom: 6.4,
+          seq: (prev?.seq ?? 0) + 1,
+        }));
       }
     },
-    [byId]
+    [munById, stnById]
   );
 
-  const handlePinCompare = useCallback(() => {
-    if (!selectedMun) return;
-    setCompareId(selectedMun.id);
-    setCompareEra5(era5);
-  }, [selectedMun, era5]);
+  const currentLayerSpec = MAP_LAYERS.find((l) => l.id === activeLayer)!;
+  const regLayers = MAP_LAYERS.filter((l) => l.group === 'regularidade');
+  const physLayers = MAP_LAYERS.filter((l) => l.group === 'fisica');
+  const compareMun = compareMunId ? munById.get(compareMunId) ?? null : null;
+  const compareDyn = compareMun ? munMetrics.get(compareMun.id) ?? null : null;
 
-  useEffect(() => {
-    if (compareId && selectedId === compareId && era5) {
-      setCompareEra5(era5);
+  const renderHover = () => {
+    if (hoverTarget?.stn) {
+      const s = hoverTarget.stn;
+      const sm = stationMetrics.get(s.id);
+      const altTxt = s.alt != null ? ` · ${formatInt(s.alt)} m` : '';
+      return (
+        <>
+          <strong>
+            Est. {s.nm} ({s.id}
+            {altTxt})
+          </strong>
+          <span>
+            {sm
+              ? `${format1(sm.tm)} °C · ${format1(sm.h32)} d ≥ 32 °C${sm.ttr !== null ? ` · ${formatSigned2(sm.ttr)}°/déc.` : ''} (${sm.ny}a)`
+              : 'Fora da janela selecionada'}
+          </span>
+        </>
+      );
     }
-  }, [compareId, selectedId, era5]);
-
-  const formatHoverMetric = (mun: MunicipalitySummary): string => {
-    if (activeLayer === 'combinado') {
-      return `Sutil ${formatInt(mun.sub)}/100 · Térm. ${formatInt(mun.ts)} · Chuva ${formatInt(mun.st)}`;
+    if (hoverTarget?.mun) {
+      const m = hoverTarget.mun;
+      const d = munMetrics.get(m.id);
+      if (!d) return null;
+      const metric =
+        activeLayer === 'combinado'
+          ? `Sutil ${formatInt(d.sub)}/100 · Térm. ${formatInt(d.ts)} · Chuva ${formatInt(d.st)}`
+          : activeLayer === 'reg_termica'
+            ? `Reg. térmica ${formatInt(d.ts)}/100 · ${format1(d.tm)} °C · ${format1(d.h32)} d ≥ 32 °C`
+            : activeLayer === 'reg_chuva'
+              ? `Reg. chuva ${formatInt(d.st)}/100 · CV ${format1(d.cv)}% · ${formatInt(d.pa)} mm`
+              : activeLayer === 'calor32'
+                ? `${format1(d.h32)} d/ano ≥ 32 °C · média ${format1(d.tm)} °C`
+                : activeLayer === 'aquecimento'
+                  ? `${d.ttr !== null ? formatSigned2(d.ttr) : '—'} °C/déc. · média ${format1(d.tm)} °C`
+                  : activeLayer === 'tend_chuva'
+                    ? `${d.tr !== null ? formatSigned1(d.tr) : '—'}%/déc. · ${formatInt(d.pa)} mm/ano`
+                    : `${m.dry} ${m.dry === 1 ? 'mês seco' : 'meses secos'} · ${formatInt(d.pa)} mm/ano`;
+      return (
+        <>
+          <strong>
+            {m.n} ({m.uf})
+          </strong>
+          <span>{metric}</span>
+        </>
+      );
     }
-    if (activeLayer === 'reg_termica') {
-      return `Reg. térmica ${formatInt(mun.ts)}/100 · ${format1(mun.tm)} °C (${formatSigned2(mun.ttr)}°/déc.)`;
-    }
-    if (activeLayer === 'reg_chuva') {
-      return `Reg. chuva ${formatInt(mun.st)}/100 · CV ${format1(mun.cv)}% · ${formatInt(mun.pa)} mm`;
-    }
-    if (activeLayer === 'aquecimento') {
-      return `${formatSigned2(mun.ttr)} °C/déc. · média ${format1(mun.tm)} °C`;
-    }
-    if (activeLayer === 'tend_chuva') {
-      return `${formatSigned1(mun.tr)}%/déc. · ${formatInt(mun.pa)} mm/ano`;
-    }
-    if (activeLayer === 'calor32') {
-      return `${format1(mun.h32r)} d/ano ≥ 32 °C (era ${format1(mun.h32e)})`;
-    }
-    return `${mun.dry} ${mun.dry === 1 ? 'mês seco' : 'meses secos'} · ${formatInt(mun.pa)} mm/ano`;
+    return <span className="muted">{currentLayerSpec.sourceNote}</span>;
   };
 
   if (loading) {
     return (
       <div className="boot-screen">
         <h1>ClimasBR</h1>
-        <p>Carregando 5.570 municípios (CHIRPS v3.0 + NASA POWER · 1981–2025)…</p>
+        <p>Carregando BR-DWGD v3.2.4 (0,1°), CHIRPS v3.0 (0,05°) e estações observadas…</p>
       </div>
     );
   }
@@ -242,17 +372,21 @@ export function App() {
     <div className="app-shell">
       <BrazilMap
         municipalities={municipalities}
+        munMetrics={munMetrics}
+        stations={stations}
+        stationMetrics={stationMetrics}
+        showStationsOverlay={showStationsOverlay}
         ufsGeoJson={ufsGeoJson}
         topoJson={topoJson}
         activeLayer={activeLayer}
-        selectedId={selectedId}
-        compareId={compareId}
+        selectedMunId={selectedMunId}
+        selectedStationId={selectedStationId}
+        compareMunId={compareMunId}
         flyTarget={flyTarget}
-        onSelectCity={(id) => selectCity(id, false)}
-        onHoverCity={setHoveredMun}
+        onSelectCity={(mid, sid) => selectCity(mid, sid ?? null, false)}
+        onHoverTarget={setHoverTarget}
       />
 
-      {/* Top-Left Minimal Controls */}
       <header className="top-bar">
         <div className="brand-card">
           <div className="brand-row">
@@ -260,26 +394,31 @@ export function App() {
             <div className="brand-right">
               <button
                 type="button"
+                className={`mini-toggle ${showStationsOverlay ? 'active' : ''}`}
+                onClick={() => setShowStationsOverlay((v) => !v)}
+                title="Sobrepor termômetros reais (INMET / redes estaduais) qualificados na janela"
+              >
+                <MapPin size={12} />
+                <span>Estações</span>
+              </button>
+              <button
+                type="button"
                 className={`mini-toggle ${showShortlist ? 'active' : ''}`}
                 onClick={() => setShowShortlist((v) => !v)}
-                title="Abrir ranking de 63 cidades de referência"
+                title="Abrir ranking do período selecionado"
               >
-                <ListOrdered size={13} />
-                <span>Top cidades</span>
+                <ListOrdered size={12} />
+                <span>Top 15</span>
               </button>
-              <span className="brand-tag">1981–2025</span>
             </div>
           </div>
-          <p className="brand-sub">
-            Clique em qualquer um dos 5.570 municípios para ver sua climatologia histórica.
-          </p>
 
           <div className="search-wrap" ref={searchWrapRef}>
             <Search size={15} className="search-icon" aria-hidden="true" />
             <input
               type="text"
               className="search-input"
-              placeholder="Buscar município (ex: Curitiba)…"
+              placeholder="Buscar município (ex: Rio, Curitiba)…"
               value={query}
               onFocus={() => setSearchFocused(true)}
               onChange={(e) => {
@@ -288,7 +427,7 @@ export function App() {
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && searchResults.length > 0) {
-                  selectCity(searchResults[0].id, true);
+                  selectCity(searchResults[0].id, null, true);
                 } else if (e.key === 'Escape') {
                   setSearchFocused(false);
                 }
@@ -296,12 +435,7 @@ export function App() {
               aria-label="Buscar município brasileiro"
             />
             {query && (
-              <button
-                type="button"
-                className="search-clear"
-                aria-label="Limpar busca"
-                onClick={() => setQuery('')}
-              >
+              <button type="button" className="search-clear" aria-label="Limpar busca" onClick={() => setQuery('')}>
                 <X size={14} />
               </button>
             )}
@@ -309,21 +443,24 @@ export function App() {
             {searchFocused && query.trim().length >= 2 && (
               <div className="search-dropdown" role="listbox">
                 {searchResults.length > 0 ? (
-                  searchResults.map((m) => (
-                    <button
-                      type="button"
-                      key={m.id}
-                      className="search-item"
-                      onClick={() => selectCity(m.id, true)}
-                    >
-                      <span className="search-name">
-                        {m.n} <span className="search-uf">{m.uf}</span>
-                      </span>
-                      <span className="search-meta">
-                        {format1(m.tm)} °C · {formatInt(m.pa)} mm
-                      </span>
-                    </button>
-                  ))
+                  searchResults.map((m) => {
+                    const d = munMetrics.get(m.id);
+                    return (
+                      <button
+                        type="button"
+                        key={m.id}
+                        className="search-item"
+                        onClick={() => selectCity(m.id, null, true)}
+                      >
+                        <span className="search-name">
+                          {m.n} <span className="search-uf">{m.uf}</span>
+                        </span>
+                        <span className="search-meta">
+                          {d ? `${format1(d.tm)} °C · ${formatInt(d.h32)}d` : `${formatInt(m.pa)} mm`}
+                        </span>
+                      </button>
+                    );
+                  })
                 ) : (
                   <div className="search-empty">Nenhum município encontrado para “{query.trim()}”.</div>
                 )}
@@ -331,7 +468,18 @@ export function App() {
             )}
           </div>
 
-          {/* Symmetrical Layer Switcher: Regularity visions + Physical trends/extremes */}
+          {/* Dynamic Dual-Range Year Slider (recomputes all 5,570 cities + qualifying real stations live) */}
+          <YearSlider
+            startYear={startYear}
+            endYear={endYear}
+            qualifyingStations={stationMetrics.size}
+            trendStations={trendStationCount}
+            onChange={(y0, y1) => {
+              setStartYear(y0);
+              setEndYear(y1);
+            }}
+          />
+
           <nav className="layer-groups" aria-label="Camada de visualização no mapa">
             <div className="layer-row">
               {regLayers.map((layer) => (
@@ -346,27 +494,33 @@ export function App() {
               ))}
             </div>
             <div className="layer-row">
-              {physLayers.map((layer) => (
-                <button
-                  key={layer.id}
-                  type="button"
-                  className={`layer-btn layer-btn-secondary ${activeLayer === layer.id ? 'active' : ''}`}
-                  onClick={() => setActiveLayer(layer.id)}
-                >
-                  {layer.shortLabel}
-                </button>
-              ))}
+              {physLayers.map((layer) => {
+                const disabled = Boolean(layer.needsTrend && span < 10);
+                return (
+                  <button
+                    key={layer.id}
+                    type="button"
+                    disabled={disabled}
+                    title={disabled ? 'Selecione ao menos 10 anos no slider para calcular tendências' : undefined}
+                    className={`layer-btn layer-btn-secondary ${activeLayer === layer.id ? 'active' : ''}`}
+                    onClick={() => setActiveLayer(layer.id)}
+                  >
+                    {layer.shortLabel}
+                  </button>
+                );
+              })}
             </div>
           </nav>
         </div>
       </header>
 
-      {/* Optional Reference-City Shortlist */}
-      {showShortlist && rankedBenchmarks.length > 0 && (
-        <aside className="shortlist-panel" aria-label="Ranking das 63 cidades de referência">
+      {showShortlist && rankedList.length > 0 && (
+        <aside className="shortlist-panel" aria-label="Ranking do período selecionado">
           <div className="shortlist-head">
             <div>
-              <h2>63 cidades de referência</h2>
+              <h2>
+                {showStationsOverlay ? 'Top 15 estações reais' : 'Top 15 municípios'} ({startYear}–{endYear})
+              </h2>
               <p>Ordenado por: {currentLayerSpec.shortLabel}</p>
             </div>
             <button
@@ -379,35 +533,24 @@ export function App() {
             </button>
           </div>
           <div className="shortlist-list">
-            {rankedBenchmarks.slice(0, 15).map((b, idx) => (
+            {rankedList.map((row, idx) => (
               <button
                 type="button"
-                key={b.id}
-                className={`shortlist-row ${selectedId === b.id ? 'active' : ''}`}
-                onClick={() => selectCity(b.id, true)}
+                key={row.id}
+                className={`shortlist-row ${selectedMunId === row.munId ? 'active' : ''}`}
+                onClick={() => selectCity(row.munId, row.stnId, true)}
               >
                 <span className="sl-rank">{idx + 1}</span>
                 <span className="sl-city">
-                  <strong>{b.n}</strong> <em>{b.uf}</em>
+                  <strong>{row.name}</strong> <em>{row.uf}</em>
                 </span>
-                <span className="sl-stats">
-                  {activeLayer === 'reg_termica'
-                    ? `Térm. ${formatInt(b.ts)} · ${formatSigned2(b.ttr)}°`
-                    : activeLayer === 'reg_chuva'
-                      ? `Chuva ${formatInt(b.st)} · ${formatInt(b.pa)} mm`
-                      : activeLayer === 'aquecimento'
-                        ? `${formatSigned2(b.ttr)} °C/déc.`
-                        : activeLayer === 'calor32'
-                          ? `${format1(b.h32r)} d/ano`
-                          : `${format1(b.tm)} °C · ${formatSigned2(b.ttr)}°/déc.`}
-                </span>
+                <span className="sl-stats">{row.stat}</span>
               </button>
             ))}
           </div>
         </aside>
       )}
 
-      {/* Bottom-Left Cartographic Legend & Hover Readout */}
       <footer className="legend-card" aria-live="polite">
         <div className="legend-top">
           <span className="legend-title">{currentLayerSpec.label}</span>
@@ -428,36 +571,29 @@ export function App() {
 
         <p className="legend-desc">{currentLayerSpec.description}</p>
 
-        <div className="hover-strip">
-          {hoveredMun ? (
-            <>
-              <strong>
-                {hoveredMun.n} ({hoveredMun.uf})
-              </strong>
-              <span>{formatHoverMetric(hoveredMun)}</span>
-            </>
-          ) : (
-            <span className="muted">{currentLayerSpec.sourceNote}</span>
-          )}
-        </div>
+        <div className="hover-strip">{renderHover()}</div>
       </footer>
 
-      {/* Right-Side City Climatology Drawer */}
-      {selectedMun && (
+      {selectedMun && selectedDynMun && selectedAnnual && (
         <CityDrawer
           mun={selectedMun}
-          chirps={chirpsSeries}
-          era5={era5}
-          loadingEra5={loadingEra5}
-          era5Error={era5Error}
+          dynMun={selectedDynMun}
+          monthly={monthly}
+          annual={selectedAnnual}
+          nearbyStations={nearbyStations}
+          activeStationId={selectedStationId}
+          onSelectSource={(sid) => setSelectedStationId(sid)}
+          startYear={startYear}
+          endYear={endYear}
+          validation={validation}
           compareMun={compareMun}
-          compareEra5={compareEra5}
-          onPinCompare={handlePinCompare}
-          onClearCompare={() => {
-            setCompareId(null);
-            setCompareEra5(null);
+          compareDyn={compareDyn}
+          onPinCompare={() => setCompareMunId(selectedMun.id)}
+          onClearCompare={() => setCompareMunId(null)}
+          onClose={() => {
+            setSelectedMunId(null);
+            setSelectedStationId(null);
           }}
-          onClose={() => setSelectedId(null)}
         />
       )}
     </div>

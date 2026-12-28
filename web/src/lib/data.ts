@@ -1,23 +1,23 @@
 import type {
-  BenchmarkCity,
-  ChirpsSeries,
-  Era5Climatology,
   LayerSpec,
+  MunicipalityMonthly,
   MunicipalitySummary,
-  ThermalSeries,
+  ObservedStation,
+  ValidationSummary,
 } from '../types';
+import type { AnnualCubes } from './windowStats';
 
 export const MAP_LAYERS: LayerSpec[] = [
   {
     id: 'combinado',
     group: 'regularidade',
-    prop: 'sub',
     label: 'Clima Mais Sutil',
     shortLabel: 'Clima mais sutil',
     unit: 'índice 0–100',
+    stationColorMetric: 'ts',
     description:
-      'Combina regularidade térmica (55%: média amena, pouco calor ≥ 32 °C e baixo aquecimento) com regularidade de chuva (45%: baixo CV, pouca deriva e sazonalidade suave) em 1981–2025.',
-    sourceNote: 'NASA POWER (MERRA-2) + CHIRPS v3.0 · 1981–2025',
+      'Combina regularidade térmica (55%, BR-DWGD 0,1° interpolado de termômetros brasileiros) com regularidade de chuva (45%, CHIRPS v3.0 0,05°) no período selecionado.',
+    sourceNote: 'BR-DWGD v3.2.4 (0,1°) + CHIRPS v3.0 (0,05°) · 5.570 sedes',
     stops: [
       { value: 30, color: '#a63e26', label: '30 · intenso' },
       { value: 48, color: '#dd9352', label: '48' },
@@ -29,13 +29,13 @@ export const MAP_LAYERS: LayerSpec[] = [
   {
     id: 'reg_termica',
     group: 'regularidade',
-    prop: 'ts',
     label: 'Regularidade Térmica',
     shortLabel: 'Reg. térmica',
     unit: 'índice 0–100',
+    stationColorMetric: 'ts',
     description:
-      'Contraparte térmica da regularidade da chuva: combina média amena (~20,5 °C), baixa carga de calor (≥ 32 °C), menor aquecimento (1981–2025) e pequeno salto de dias quentes.',
-    sourceNote: 'NASA POWER (MERRA-2, 0,5°) · 1981–2025',
+      'Média amena (~20,5 °C), baixa carga de dias ≥ 32 °C, menor aquecimento e pequeno salto de calor no período selecionado (BR-DWGD 0,1°).',
+    sourceNote: 'BR-DWGD v3.2.4 (0,1°, estações brasileiras) · 5.570 sedes',
     stops: [
       { value: 20, color: '#9e2f24', label: '20 · intenso' },
       { value: 42, color: '#dc854c', label: '42' },
@@ -47,13 +47,12 @@ export const MAP_LAYERS: LayerSpec[] = [
   {
     id: 'reg_chuva',
     group: 'regularidade',
-    prop: 'st',
     label: 'Regularidade da Chuva',
     shortLabel: 'Reg. chuva',
     unit: 'índice 0–100',
     description:
-      'Combina baixa variabilidade interanual (CV), pouca deriva de longo prazo (1981–2025) e sazonalidade suave (índice de Walsh–Lawler).',
-    sourceNote: 'CHIRPS v3.0 (0,05°) · 1981–2025',
+      'Baixa variabilidade interanual (CV), pouca deriva no período selecionado e sazonalidade suave na sede municipal (CHIRPS v3.0).',
+    sourceNote: 'CHIRPS v3.0 (0,05°) · 5.570 sedes municipais',
     stops: [
       { value: 25, color: '#b4532a', label: '25 · errático' },
       { value: 45, color: '#df9b56', label: '45' },
@@ -63,33 +62,52 @@ export const MAP_LAYERS: LayerSpec[] = [
     ],
   },
   {
+    id: 'calor32',
+    group: 'fisica',
+    label: 'Dias Quentes (≥ 32 °C)',
+    shortLabel: '≥ 32 °C',
+    unit: 'dias / ano',
+    stationColorMetric: 'h32',
+    description:
+      'Média anual de dias com temperatura máxima ≥ 32 °C no período selecionado (BR-DWGD 0,1° — ative “Estações” para ver os termômetros diretos).',
+    sourceNote: 'BR-DWGD v3.2.4 (0,1°) · dias/ano ≥ 32 °C',
+    stops: [
+      { value: 0, color: '#216e60', label: '0' },
+      { value: 30, color: '#8cc4ab', label: '30' },
+      { value: 90, color: '#edd48a', label: '90' },
+      { value: 160, color: '#de7841', label: '160' },
+      { value: 250, color: '#8c1d18', label: '250+' },
+    ],
+  },
+  {
     id: 'aquecimento',
     group: 'fisica',
-    prop: 'ttr',
-    label: 'Aquecimento Histórico',
+    label: 'Aquecimento no Período',
     shortLabel: 'Aquecimento',
     unit: '°C / década',
+    needsTrend: true,
+    stationColorMetric: 'ttr',
     description:
-      'Inclinação Theil-Sen da temperatura média anual entre 1981 e 2025 (tons claros = menor aquecimento; vermelho escuro = aquecimento mais acelerado).',
-    sourceNote: 'NASA POWER (MERRA-2) · Theil-Sen 1981–2025',
+      'Inclinação Theil-Sen da temperatura média anual na janela selecionada (requer ≥ 10 anos).',
+    sourceNote: 'BR-DWGD v3.2.4 (0,1°) · Theil-Sen',
     stops: [
-      { value: 0.05, color: '#edf3f0', label: '+0,05°' },
-      { value: 0.18, color: '#f3d9a4', label: '+0,18°' },
-      { value: 0.30, color: '#e39053', label: '+0,30°' },
-      { value: 0.42, color: '#c1452b', label: '+0,42°' },
-      { value: 0.55, color: '#7a1618', label: '+0,55°+' },
+      { value: 0.0, color: '#45948c', label: '0,0°' },
+      { value: 0.15, color: '#e2ebe4', label: '+0,15°' },
+      { value: 0.30, color: '#efc67d', label: '+0,30°' },
+      { value: 0.45, color: '#cb4f2e', label: '+0,45°' },
+      { value: 0.60, color: '#7a1618', label: '+0,60°+' },
     ],
   },
   {
     id: 'tend_chuva',
     group: 'fisica',
-    prop: 'tr',
     label: 'Tendência de Chuva',
     shortLabel: 'Tend. chuva',
     unit: '% / década',
+    needsTrend: true,
     description:
-      'Inclinação Theil-Sen da precipitação anual entre 1981 e 2025 (marrom = ficou mais seco; azul-petróleo = ficou mais chuvoso).',
-    sourceNote: 'CHIRPS v3.0 · Theil-Sen 1981–2025',
+      'Inclinação Theil-Sen da precipitação anual na janela selecionada (marrom = ficou mais seco; azul-petróleo = mais chuvoso).',
+    sourceNote: 'CHIRPS v3.0 (0,05°) · Theil-Sen',
     stops: [
       { value: -8, color: '#8c510a', label: '−8%' },
       { value: -4, color: '#d8b365', label: '−4%' },
@@ -99,33 +117,14 @@ export const MAP_LAYERS: LayerSpec[] = [
     ],
   },
   {
-    id: 'calor32',
-    group: 'fisica',
-    prop: 'h32r',
-    label: 'Dias Quentes (≥ 32 °C)',
-    shortLabel: '≥ 32 °C',
-    unit: 'dias / ano (2011–25)',
-    description:
-      'Média anual recente (2011–2025) de dias com temperatura máxima igual ou superior a 32 °C.',
-    sourceNote: 'NASA POWER (MERRA-2) · 2011–2025',
-    stops: [
-      { value: 0, color: '#2f7a68', label: '0' },
-      { value: 25, color: '#99c7ad', label: '25' },
-      { value: 70, color: '#edd490', label: '70' },
-      { value: 130, color: '#dc7c47', label: '130' },
-      { value: 210, color: '#8f221b', label: '210+' },
-    ],
-  },
-  {
     id: 'secos',
     group: 'fisica',
-    prop: 'dry',
     label: 'Meses Secos no Ano',
     shortLabel: 'Meses secos',
     unit: 'meses < 60 mm',
     description:
-      'Quantidade de meses com média climatológica inferior a 60 mm (limiar de estação seca de Köppen).',
-    sourceNote: 'CHIRPS v3.0 · 1981–2025',
+      'Meses com média climatológica inferior a 60 mm na sede municipal (CHIRPS v3.0, 1981–2025).',
+    sourceNote: 'CHIRPS v3.0 (0,05°) · 1981–2025',
     stops: [
       { value: 0, color: '#2d7a64', label: '0' },
       { value: 2, color: '#94c5a3', label: '2' },
@@ -136,146 +135,78 @@ export const MAP_LAYERS: LayerSpec[] = [
   },
 ];
 
-interface StateSeriesPayload {
-  muns: Record<string, ChirpsSeries>;
-  cells: Record<string, ThermalSeries>;
-}
-
-const stateShardCache = new Map<string, StateSeriesPayload>();
-const ytd2026Cache = new Map<string, Era5Climatology['ytd2026'] | null>();
-const elevByIdCache = new Map<string, number>();
-
+const monthlyCache = new Map<string, Record<string, MunicipalityMonthly>>();
 const DATA_BASE = `${import.meta.env.BASE_URL}data`;
 
 export async function loadInitialData(): Promise<{
   municipalities: MunicipalitySummary[];
-  benchmarks: BenchmarkCity[];
+  validation: ValidationSummary | null;
+  stations: ObservedStation[];
+  cubes: AnnualCubes;
   ufsGeoJson: GeoJSON.FeatureCollection;
   topoJson: Record<string, unknown>;
 }> {
-  const [munRes, benchRes, ufRes, topoRes] = await Promise.all([
+  const [munRes, stnRes, ufRes, topoRes, pBinRes, tBinRes, hBinRes, rBinRes] = await Promise.all([
     fetch(`${DATA_BASE}/municipios_chirps.json`),
-    fetch(`${DATA_BASE}/benchmark_cities_power.json`),
+    fetch(`${DATA_BASE}/stations_obs.json`),
     fetch(`${DATA_BASE}/br_ufs.geojson`),
     fetch(`${DATA_BASE}/br_municipios_topo.json`),
+    fetch(`${DATA_BASE}/cubes/chirps_annual_u16.bin`),
+    fetch(`${DATA_BASE}/cubes/brdwgd_tmean_i16.bin`),
+    fetch(`${DATA_BASE}/cubes/brdwgd_h32_u16.bin`),
+    fetch(`${DATA_BASE}/cubes/brdwgd_rx1_u16.bin`),
   ]);
-  const [munJson, benchJson, ufsGeoJson, topoJson] = await Promise.all([
+
+  const [munJson, stnJson, ufsGeoJson, topoJson, pBuf, tBuf, hBuf, rBuf] = await Promise.all([
     munRes.json(),
-    benchRes.json(),
+    stnRes.json(),
     ufRes.json(),
     topoRes.json(),
+    pBinRes.arrayBuffer(),
+    tBinRes.arrayBuffer(),
+    hBinRes.arrayBuffer(),
+    rBinRes.arrayBuffer(),
   ]);
 
-  const benchmarks: BenchmarkCity[] = benchJson.items ?? [];
-  for (const b of benchmarks) {
-    if (b.elev != null) elevByIdCache.set(b.id, b.elev);
-  }
+  const municipalities = munJson.items as MunicipalitySummary[];
+  const cubes: AnnualCubes = {
+    nMuns: municipalities.length,
+    chirpsAnn: new Uint16Array(pBuf),
+    tmeanAnn: new Int16Array(tBuf),
+    h32Ann: new Uint16Array(hBuf),
+    rx1Ann: new Uint16Array(rBuf),
+  };
 
   return {
-    municipalities: munJson.items as MunicipalitySummary[],
-    benchmarks,
+    municipalities,
+    validation: (munJson.meta?.validation ?? null) as ValidationSummary | null,
+    stations: stnJson.items as ObservedStation[],
+    cubes,
     ufsGeoJson,
     topoJson,
   };
 }
 
-/** Load both 5.5 km CHIRPS v3.0 rainfall series and MERRA-2 thermal series from the local state shard. */
-export async function loadCityFullSeries(mun: MunicipalitySummary): Promise<{
-  chirps: ChirpsSeries | null;
-  thermal: Era5Climatology;
-}> {
-  if (!stateShardCache.has(mun.uf)) {
-    const res = await fetch(`${DATA_BASE}/series/${mun.uf}.json`);
-    if (!res.ok) {
-      throw new Error(`Falha ao carregar série de ${mun.uf}`);
-    }
-    stateShardCache.set(mun.uf, (await res.json()) as StateSeriesPayload);
+export async function loadMunMonthly(uf: string, id: string): Promise<MunicipalityMonthly | null> {
+  if (!monthlyCache.has(uf)) {
+    const res = await fetch(`${DATA_BASE}/series/${uf}.json`);
+    if (!res.ok) return null;
+    monthlyCache.set(uf, (await res.json()) as Record<string, MunicipalityMonthly>);
   }
-  const shard = stateShardCache.get(mun.uf)!;
-  const chirps = shard.muns[mun.id] ?? null;
-  const cell = shard.cells[mun.ck];
-
-  const thermal: Era5Climatology = {
-    id: mun.id,
-    elev: elevByIdCache.get(mun.id),
-    tm: mun.tm,
-    t81: mun.t81,
-    t11: mun.t11,
-    ttr: mun.ttr,
-    tpv: mun.tpv,
-    h32: mun.h32,
-    h32e: mun.h32e,
-    h32r: mun.h32r,
-    h35: mun.h35,
-    amp: mun.amp,
-    diu: mun.diu,
-    rx1: mun.rx1,
-    ts: mun.ts,
-    sub: mun.sub,
-    mtm: cell?.mtm ?? Array(12).fill(mun.tm),
-    mtx: cell?.mtx ?? Array(12).fill(mun.tm + 5),
-    mtn: cell?.mtn ?? Array(12).fill(mun.tm - 5),
-    ytm: cell?.ytm ?? Array(45).fill(mun.tm),
-    yh32: cell?.yh32 ?? Array(45).fill(Math.round(mun.h32)),
-    ...(ytd2026Cache.get(mun.ck) ? { ytd2026: ytd2026Cache.get(mun.ck)! } : {}),
-  };
-
-  return { chirps, thermal };
+  return monthlyCache.get(uf)?.[id] ?? null;
 }
 
-/** Lightweight optional background fetch of current-year (2026) YTD + elevation (~20 KB) from NASA POWER. */
-export async function fetchLiveYtd2026(
-  mun: MunicipalitySummary
-): Promise<{ elev?: number; ytd2026?: Era5Climatology['ytd2026'] }> {
-  if (ytd2026Cache.has(mun.ck)) {
-    return { elev: elevByIdCache.get(mun.id), ytd2026: ytd2026Cache.get(mun.ck) ?? undefined };
+export function sliceMunAnnual(cubes: AnnualCubes, munIdx: number) {
+  const base = munIdx * 45;
+  const rain: number[] = new Array(45);
+  const tmean: number[] = new Array(45);
+  const h32: number[] = new Array(45);
+  const rx1: number[] = new Array(45);
+  for (let i = 0; i < 45; i++) {
+    rain[i] = cubes.chirpsAnn[base + i];
+    tmean[i] = Number((cubes.tmeanAnn[base + i] * 0.01).toFixed(2));
+    h32[i] = cubes.h32Ann[base + i];
+    rx1[i] = Number((cubes.rx1Ann[base + i] * 0.1).toFixed(1));
   }
-  const end = new Date(Date.now() - 4 * 86400_000);
-  if (end.getUTCFullYear() < 2026) return {};
-  const endStr = `${end.getUTCFullYear()}${String(end.getUTCMonth() + 1).padStart(2, '0')}${String(end.getUTCDate()).padStart(2, '0')}`;
-  const url =
-    `https://power.larc.nasa.gov/api/temporal/daily/point` +
-    `?parameters=T2M,T2M_MAX&community=RE` +
-    `&longitude=${mun.lon.toFixed(4)}&latitude=${mun.lat.toFixed(4)}` +
-    `&start=20260101&end=${endStr}&format=JSON`;
-
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return {};
-    const raw = await res.json();
-    const elev = raw?.geometry?.coordinates?.[2] != null ? Math.round(raw.geometry.coordinates[2]) : undefined;
-    if (elev != null) elevByIdCache.set(mun.id, elev);
-
-    const t2m = raw?.properties?.parameter?.T2M as Record<string, number> | undefined;
-    const tmax = raw?.properties?.parameter?.T2M_MAX as Record<string, number> | undefined;
-    if (!t2m || !tmax) return { elev };
-
-    let sum = 0;
-    let cnt = 0;
-    let hot32 = 0;
-    let lastKey = '';
-    for (const k of Object.keys(t2m).sort()) {
-      const tm = t2m[k];
-      const tx = tmax[k];
-      if (tm > -900 && tx > -900) {
-        sum += tm;
-        cnt += 1;
-        if (tx >= 32.0) hot32 += 1;
-        lastKey = k;
-      }
-    }
-    const ytd2026 =
-      cnt > 30
-        ? {
-            endDate: `${lastKey.slice(0, 4)}-${lastKey.slice(4, 6)}-${lastKey.slice(6, 8)}`,
-            nDays: cnt,
-            tmean: Number((sum / cnt).toFixed(1)),
-            hot32,
-          }
-        : undefined;
-    ytd2026Cache.set(mun.ck, ytd2026 ?? null);
-    return { elev, ytd2026 };
-  } catch {
-    return {};
-  }
+  return { rain, tmean, h32, rx1 };
 }
