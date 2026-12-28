@@ -3,13 +3,16 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
-import type { MapLayerId, MunicipalitySummary, ObservedStation } from '../types';
-import type { ComputedMunRain, ComputedStationMetrics } from '../lib/windowStats';
+import type { MapLayerId, MunicipalitySummary, ObservedStation, ViewMode } from '../types';
+import type { ComputedMunRain, ComputedStationMetrics, ComputedTopo3dMetrics } from '../lib/windowStats';
 import { MAP_LAYERS } from '../lib/data';
 
 interface Props {
+  viewMode: ViewMode;
+  satelliteView: boolean;
   municipalities: MunicipalitySummary[];
   munRain: Map<string, ComputedMunRain>;
+  topo3dMetrics: Map<string, ComputedTopo3dMetrics> | null;
   stations: ObservedStation[];
   stationMetrics: Map<string, ComputedStationMetrics>;
   ufsGeoJson: GeoJSON.FeatureCollection;
@@ -65,12 +68,11 @@ const UF_LABELS: { uf: string; lon: number; lat: number }[] = [
   { uf: 'TO', lon: -48.3, lat: -10.2 },
 ];
 
-function buildMunFillColor(layerId: MapLayerId): maplibregl.ExpressionSpecification | string {
-  const spec = MAP_LAYERS.find((l) => l.id === layerId)!;
-  if (spec.mapKind === 'stations') {
-    // Pure parchment paper base for zero-interpolation observed thermometer views
+function buildMunFillColor(layerId: MapLayerId, renderAsChoropleth: boolean): maplibregl.ExpressionSpecification | string {
+  if (!renderAsChoropleth) {
     return '#e5e0d5';
   }
+  const spec = MAP_LAYERS.find((l) => l.id === layerId)!;
   const stopsExpr: unknown[] = ['interpolate', ['linear'], ['feature-state', 'v']];
   for (const stop of spec.stops) {
     stopsExpr.push(stop.value, stop.color);
@@ -90,21 +92,28 @@ function buildStationColorExpr(layerId: MapLayerId): maplibregl.ExpressionSpecif
   return ['case', ['==', ['typeof', ['get', 'sv']], 'number'], stopsExpr, '#8b8f94'] as unknown as maplibregl.ExpressionSpecification;
 }
 
-function getMunRainLayerValue(
+function getMunChoroplethValue(
   mun: MunicipalitySummary,
-  dyn: ComputedMunRain | undefined,
+  rain: ComputedMunRain | undefined,
+  topo: ComputedTopo3dMetrics | undefined,
   layerId: MapLayerId
 ): number | null {
   if (layerId === 'secos') return mun.dry;
-  if (!dyn) return null;
-  if (layerId === 'reg_chuva') return dyn.st;
-  if (layerId === 'tend_chuva') return dyn.tr;
-  return null;
+  if (layerId === 'reg_chuva') return rain ? rain.st : null;
+  if (layerId === 'tend_chuva') return rain ? rain.tr : null;
+  if (!topo) return null;
+  if (layerId === 'calor32') return topo.h32;
+  if (layerId === 'combinado') return topo.sub;
+  if (layerId === 'reg_termica') return topo.ts;
+  return topo.ttr;
 }
 
 export function BrazilMap({
+  viewMode,
+  satelliteView,
   municipalities,
   munRain,
+  topo3dMetrics,
   stations,
   stationMetrics,
   ufsGeoJson,
@@ -134,9 +143,11 @@ export function BrazilMap({
     return m;
   }, [stations]);
 
-  const isStationLayer = MAP_LAYERS.find((l) => l.id === activeLayer)!.mapKind === 'stations';
+  const layerSpec = MAP_LAYERS.find((l) => l.id === activeLayer)!;
+  const isStationOnlyLayer = viewMode === 'obs' && layerSpec.mapKind === 'stations';
+  const renderAsChoropleth = !isStationOnlyLayer;
+  const showStationsDots = layerSpec.mapKind === 'stations' && viewMode === 'obs';
 
-  // Decode TopoJSON once; CHIRPS rainfall choropleth updates via fast feature-state
   const munsGeoJson = useMemo(() => {
     const topo = topoJson as unknown as Topology;
     const objKey = Object.keys(topo.objects)[0];
@@ -148,9 +159,6 @@ export function BrazilMap({
     return fc;
   }, [topoJson]);
 
-  // Build filtered qualifying stations GeoJSON for current [startYear, endYear] window.
-  // Draw hotter / more intense stations on top at national zoom so urban heat centers (e.g. Rio Saúde/Vila Militar)
-  // are never concealed underneath adjacent mountain-forest or ocean-jetty microclimate stations.
   const stationsGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
     const spec = MAP_LAYERS.find((l) => l.id === activeLayer)!;
     const features: GeoJSON.Feature[] = [];
@@ -195,14 +203,13 @@ export function BrazilMap({
   syncFeatureStates.current = () => {
     const map = mapRef.current;
     if (!map || !loadedRef.current) return;
-    const spec = MAP_LAYERS.find((l) => l.id === activeLayer)!;
-    if (spec.mapKind === 'choropleth') {
+    if (renderAsChoropleth) {
       for (const m of municipalities) {
-        const val = getMunRainLayerValue(m, munRain.get(m.id), activeLayer);
+        const val = getMunChoroplethValue(m, munRain.get(m.id), topo3dMetrics?.get(m.id), activeLayer);
         map.setFeatureState({ source: 'muns', id: m.id }, { v: val });
       }
     }
-    map.setPaintProperty('muns-fill', 'fill-color', buildMunFillColor(activeLayer));
+    map.setPaintProperty('muns-fill', 'fill-color', buildMunFillColor(activeLayer, renderAsChoropleth));
   };
 
   useEffect(() => {
@@ -218,7 +225,8 @@ export function BrazilMap({
       center: [-54.3, -14.2],
       zoom: 3.3,
       minZoom: 2.5,
-      maxZoom: 11,
+      maxZoom: 14,
+      maxPitch: 70,
       maxBounds: [
         [-130, -55],
         [0, 28],
@@ -226,11 +234,23 @@ export function BrazilMap({
       attributionControl: false,
     });
 
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+    map.addControl(
+      new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }),
+      'bottom-right'
+    );
 
     map.on('load', () => {
       loadedRef.current = true;
       map.fitBounds(BRAZIL_BOUNDS, { padding: getBrazilPadding(), duration: 0 });
+
+      map.addSource('esri-satellite', {
+        type: 'raster',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        ],
+        tileSize: 256,
+        maxzoom: 18,
+      });
 
       map.addSource('muns', { type: 'geojson', data: munsGeoJson, promoteId: 'id' });
       map.addSource('ufs', { type: 'geojson', data: ufsGeoJson });
@@ -244,12 +264,20 @@ export function BrazilMap({
       }
 
       map.addLayer({
+        id: 'satellite-tiles',
+        type: 'raster',
+        source: 'esri-satellite',
+        layout: { visibility: satelliteView ? 'visible' : 'none' },
+        paint: { 'raster-opacity': 1 },
+      });
+
+      map.addLayer({
         id: 'muns-fill',
         type: 'fill',
         source: 'muns',
         paint: {
-          'fill-color': buildMunFillColor(activeLayer),
-          'fill-opacity': 0.96,
+          'fill-color': buildMunFillColor(activeLayer, renderAsChoropleth),
+          'fill-opacity': satelliteView ? (renderAsChoropleth ? 0.62 : 0.0) : 0.96,
         },
       });
 
@@ -259,7 +287,7 @@ export function BrazilMap({
         source: 'muns',
         minzoom: 5.2,
         paint: {
-          'line-color': 'rgba(24, 26, 27, 0.14)',
+          'line-color': satelliteView ? 'rgba(255, 255, 255, 0.24)' : 'rgba(24, 26, 27, 0.14)',
           'line-width': ['interpolate', ['linear'], ['zoom'], 5.2, 0.25, 9, 0.75],
         },
       });
@@ -269,7 +297,7 @@ export function BrazilMap({
         type: 'line',
         source: 'ufs',
         paint: {
-          'line-color': 'rgba(28, 30, 32, 0.38)',
+          'line-color': satelliteView ? 'rgba(255, 255, 255, 0.62)' : 'rgba(28, 30, 32, 0.38)',
           'line-width': ['interpolate', ['linear'], ['zoom'], 3.5, 0.85, 7, 1.45],
         },
       });
@@ -279,7 +307,7 @@ export function BrazilMap({
         type: 'line',
         source: 'muns',
         filter: ['==', ['get', 'id'], ''],
-        paint: { 'line-color': '#181a1b', 'line-width': 1.5 },
+        paint: { 'line-color': satelliteView ? '#ffffff' : '#181a1b', 'line-width': 1.6 },
       });
 
       map.addLayer({
@@ -287,7 +315,7 @@ export function BrazilMap({
         type: 'line',
         source: 'muns',
         filter: ['==', ['get', 'id'], ''],
-        paint: { 'line-color': '#256078', 'line-width': 2.2 },
+        paint: { 'line-color': '#56b4e9', 'line-width': 2.2 },
       });
 
       map.addLayer({
@@ -295,16 +323,15 @@ export function BrazilMap({
         type: 'line',
         source: 'muns',
         filter: ['==', ['get', 'id'], ''],
-        paint: { 'line-color': '#111315', 'line-width': 2.3 },
+        paint: { 'line-color': satelliteView ? '#ffffff' : '#111315', 'line-width': 2.4 },
       });
 
-      // Strictly observed Brazilian thermometers (zero spatial interpolation)
       map.addLayer({
         id: 'stations-circle',
         type: 'circle',
         source: 'stations',
         layout: {
-          visibility: isStationLayer ? 'visible' : 'none',
+          visibility: showStationsDots ? 'visible' : 'none',
           'circle-sort-key': ['get', 'sortKey'],
         },
         paint: {
@@ -321,13 +348,13 @@ export function BrazilMap({
         type: 'circle',
         source: 'stations',
         layout: {
-          visibility: isStationLayer ? 'visible' : 'none',
+          visibility: showStationsDots ? 'visible' : 'none',
         },
         filter: ['==', ['get', 'id'], ''],
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 3.2, 7.6, 7, 10.6],
           'circle-color': 'rgba(255, 255, 255, 0.18)',
-          'circle-stroke-color': '#111315',
+          'circle-stroke-color': satelliteView ? '#ffffff' : '#111315',
           'circle-stroke-width': 2.3,
         },
       });
@@ -394,18 +421,31 @@ export function BrazilMap({
 
   useEffect(() => {
     syncFeatureStates.current();
-  }, [activeLayer, munRain, municipalities]);
+  }, [activeLayer, munRain, topo3dMetrics, municipalities, renderAsChoropleth]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !loadedRef.current) return;
     const src = map.getSource('stations') as maplibregl.GeoJSONSource | undefined;
     if (src) src.setData(stationsGeoJson);
-    const vis = isStationLayer ? 'visible' : 'none';
+    const vis = showStationsDots ? 'visible' : 'none';
     map.setLayoutProperty('stations-circle', 'visibility', vis);
     map.setLayoutProperty('station-selected', 'visibility', vis);
     map.setPaintProperty('stations-circle', 'circle-color', buildStationColorExpr(activeLayer));
-  }, [stationsGeoJson, isStationLayer, activeLayer]);
+  }, [stationsGeoJson, showStationsDots, activeLayer]);
+
+  // Toggle Satellite imagery & adaptive ink/opacity
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !loadedRef.current) return;
+    map.setLayoutProperty('satellite-tiles', 'visibility', satelliteView ? 'visible' : 'none');
+    map.setPaintProperty('muns-fill', 'fill-opacity', satelliteView ? (renderAsChoropleth ? 0.62 : 0.0) : 0.96);
+    map.setPaintProperty('muns-line', 'line-color', satelliteView ? 'rgba(255, 255, 255, 0.24)' : 'rgba(24, 26, 27, 0.14)');
+    map.setPaintProperty('ufs-line', 'line-color', satelliteView ? 'rgba(255, 255, 255, 0.62)' : 'rgba(28, 30, 32, 0.38)');
+    map.setPaintProperty('muns-hover', 'line-color', satelliteView ? '#ffffff' : '#181a1b');
+    map.setPaintProperty('muns-selected', 'line-color', satelliteView ? '#ffffff' : '#111315');
+    map.setPaintProperty('station-selected', 'circle-stroke-color', satelliteView ? '#ffffff' : '#111315');
+  }, [satelliteView, renderAsChoropleth]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -437,15 +477,16 @@ export function BrazilMap({
     const map = mapRef.current;
     if (!map || !loadedRef.current) return;
     map.stop();
-    map.fitBounds(BRAZIL_BOUNDS, { padding: getBrazilPadding(), duration: 550 });
+    map.fitBounds(BRAZIL_BOUNDS, { padding: getBrazilPadding(), bearing: 0, pitch: 0, duration: 550 });
   };
 
   return (
     <>
-      <div ref={containerRef} className="map-canvas" />
-      <button type="button" className="reset-view-btn" onClick={handleResetView} title="Enquadrar todo o Brasil">
+      <div ref={containerRef} className={`map-canvas ${satelliteView ? 'sat-mode' : ''}`} />
+      <button type="button" className="reset-view-btn" onClick={handleResetView} title="Enquadrar todo o Brasil (reseta inclinação e rotação)">
         Brasil
       </button>
+      {satelliteView && <span className="sat-attrib">Satélite: Esri, Maxar</span>}
     </>
   );
 }

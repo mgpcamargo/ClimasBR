@@ -1,0 +1,18 @@
+{
+  "method": "Homogenized 3D Elevation-Aware Topographic Interpolation (Terrarium DEM 270 m + 902 INMET/state stations + 207-station anomaly field)",
+  "loocv": {
+    "n_stations_loocv": 704,
+    "n_stations_spatial": 902,
+    "n_stations_anomaly": 207,
+    "period": "2011-2025 (>=6 complete yrs, strict Leave-One-Out Cross-Validation)",
+    "gamma_tmean_c_per_km": 5.4,
+    "gamma_tmax_c_per_km": 6.0,
+    "alpha_z_km_per_km": 120.0,
+    "tmean_mae_c": 0.38,
+    "tmean_bias_c": 0.06,
+    "tmean_r2": 0.977,
+    "h32_mae_days": 19.7,
+    "h32_bias_days": 1.2,
+    "h32_r2": 0.915
+  }
+}

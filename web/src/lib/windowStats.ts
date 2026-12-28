@@ -5,11 +5,29 @@ export interface RainCube {
   chirpsAnn: Uint16Array; // mm/yr (nMuns * 45)
 }
 
+export interface Topo3dCubes {
+  nMuns: number;
+  tmeanAnn: Int16Array;  // C * 100 (nMuns * 45)
+  h32Ann: Uint16Array;   // days/yr >= 32 C (nMuns * 45)
+  elevM: Uint16Array;    // Terrarium DEM seat elevation in meters (nMuns)
+}
+
 export interface ComputedMunRain {
   pa: number;
   cv: number;
   tr: number | null;
   st: number;
+}
+
+export interface ComputedTopo3dMetrics {
+  elevM: number;
+  tm: number;
+  h32: number;
+  h32First: number;
+  h32Last: number;
+  ttr: number | null;
+  ts: number;
+  sub: number;
 }
 
 export interface ComputedStationMetrics {
@@ -28,13 +46,12 @@ export interface ComputedStationMetrics {
   h35: number;
   ttr: number | null;
   tpv: number | null;
-  ts: number; // Always computed for qualifying stations (uses trend-free formula if !hasTrend)
+  ts: number;
 }
 
 // Reusable scratch buffer for O(m) quickselect Theil-Sen slopes (max 45*44/2 = 990)
 const slopeBuf = new Float64Array(1024);
 
-/** In-place O(n) Hoare quickselect on Float64Array[0..len-1]. */
 function quickselect(arr: Float64Array, len: number, k: number): number {
   let left = 0;
   let right = len - 1;
@@ -60,7 +77,6 @@ function quickselect(arr: Float64Array, len: number, k: number): number {
   return arr[k];
 }
 
-/** Exact pairwise Theil-Sen median slope for consecutive years ys[0..n-1] in O(n^2) without full sort. */
 export function fastTheilSenConsecutive(ys: Float64Array | number[], n: number): number {
   let m = 0;
   for (let i = 0; i < n; i++) {
@@ -80,7 +96,6 @@ export function fastTheilSenConsecutive(ys: Float64Array | number[], n: number):
   return 0.5 * (lo + hi);
 }
 
-/** Exact pairwise Theil-Sen slope for arbitrary (non-consecutive) observed station years. */
 export function exactTheilSenXY(xs: number[], ys: number[]): { slope: number; intercept: number } {
   let m = 0;
   const n = xs.length;
@@ -156,10 +171,6 @@ function clamp01(x: number): number {
   return x < 0 ? 0 : x > 1 ? 1 : x;
 }
 
-/**
- * Dynamically recompute CHIRPS v3.0 rainfall stats for all 5,570 municipalities in [y0, y1].
- * Strictly precipitation (zero temperature interpolation).
- */
 export function recomputeMunicipalRainForWindow(
   muns: MunicipalitySummary[],
   cube: RainCube,
@@ -219,9 +230,83 @@ export function recomputeMunicipalRainForWindow(
 }
 
 /**
- * Dynamically re-filter and recompute ALL observed weather stations for [y0, y1].
- * Stations appear/disappear live as they meet the >=50% completeness threshold.
+ * Dynamically recompute Homogenized 3D Elevation-Aware thermal metrics for all 5,570 municipalities (?modo=grade).
  */
+export function recomputeTopo3dForWindow(
+  muns: MunicipalitySummary[],
+  munRain: Map<string, ComputedMunRain>,
+  cubes: Topo3dCubes,
+  y0: number,
+  y1: number
+): Map<string, ComputedTopo3dMetrics> {
+  const i0 = Math.max(0, y0 - 1981);
+  const i1 = Math.min(44, y1 - 1981);
+  const n = i1 - i0 + 1;
+  const allowTrend = n >= 10;
+  const third = Math.max(2, Math.floor(n / 3));
+
+  const tSlice = new Float64Array(n);
+  const out = new Map<string, ComputedTopo3dMetrics>();
+  const { tmeanAnn, h32Ann, elevM } = cubes;
+
+  for (let idx = 0; idx < muns.length; idx++) {
+    const m = muns[idx];
+    const base = idx * 45;
+
+    let tSum = 0;
+    let hSum = 0;
+    let hFirstSum = 0;
+    let hLastSum = 0;
+
+    for (let k = 0; k < n; k++) {
+      const off = base + i0 + k;
+      const tv = tmeanAnn[off] * 0.01;
+      const hv = h32Ann[off];
+      tSlice[k] = tv;
+      tSum += tv;
+      hSum += hv;
+      if (k < third) hFirstSum += hv;
+      if (k >= n - third) hLastSum += hv;
+    }
+
+    const tm = tSum / n;
+    const h32 = hSum / n;
+    const h32First = hFirstSum / third;
+    const h32Last = hLastSum / third;
+
+    let ttrDec: number | null = null;
+    if (allowTrend) {
+      ttrDec = fastTheilSenConsecutive(tSlice, n) * 10;
+    }
+
+    const cTemp = 1 - clamp01(Math.abs(tm - 20.5) / 8.5);
+    const cHot = 1 - clamp01(h32Last / 120);
+    const ts = allowTrend
+      ? 100 *
+        (0.30 * cTemp +
+          0.30 * cHot +
+          0.25 * (1 - clamp01((Math.abs(ttrDec!) - 0.08) / 0.42)) +
+          0.15 * (1 - clamp01(Math.abs(h32Last - h32First) / 30)))
+      : 100 * (0.48 * cTemp + 0.52 * cHot);
+
+    const rainSt = munRain.get(m.id)?.st ?? m.st;
+    const sub = 0.55 * ts + 0.45 * rainSt;
+
+    out.set(m.id, {
+      elevM: elevM[idx],
+      tm: Number(tm.toFixed(1)),
+      h32: Number(h32.toFixed(1)),
+      h32First: Number(h32First.toFixed(1)),
+      h32Last: Number(h32Last.toFixed(1)),
+      ttr: ttrDec !== null ? Number(ttrDec.toFixed(2)) : null,
+      ts: Number(ts.toFixed(1)),
+      sub: Number(sub.toFixed(1)),
+    });
+  }
+
+  return out;
+}
+
 export function recomputeStationsForWindow(
   stations: ObservedStation[],
   y0: number,
@@ -298,7 +383,6 @@ export function recomputeStationsForWindow(
       const cJump = 1 - clamp01(Math.abs(h32Last - h32First) / 30);
       ts = Number((100 * (0.30 * cTemp + 0.30 * cHot + 0.25 * cWarm + 0.15 * cJump)).toFixed(1));
     } else {
-      // Qualifying station without full-span trend (e.g. Rio Saúde 2008-2016): score directly from observed Tmean & heat >=32 C
       ts = Number((100 * (0.48 * cTemp + 0.52 * cHot)).toFixed(1));
     }
 

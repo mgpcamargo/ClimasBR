@@ -3,8 +3,9 @@ import type {
   MunicipalityMonthly,
   MunicipalitySummary,
   ObservedStation,
+  Topo3dMeta,
 } from '../types';
-import type { RainCube } from './windowStats';
+import type { RainCube, Topo3dCubes } from './windowStats';
 
 export const MAP_LAYERS: LayerSpec[] = [
   {
@@ -17,7 +18,10 @@ export const MAP_LAYERS: LayerSpec[] = [
     stationColorMetric: 'h32',
     description:
       'Medição direta em termômetros reais brasileiros (INMET e redes estaduais) no período selecionado. Sem interpolação espacial nem reanálise.',
+    gradeDescription:
+      'Grade topográfica 3D homogeneizada (DEM 270 m + gradiente térmico 6,0 °C/km + 902 estações reais, sem compressão de variância) para todos os 5.570 municípios.',
     sourceNote: 'Termômetros reais (INMET / redes estaduais) · zero interpolação',
+    gradeSourceNote: 'Grade topográfica 3D (902 estações + DEM 270 m) · 5.570 sedes',
     stops: [
       { value: 0, color: '#216e60', label: '0' },
       { value: 25, color: '#8cc4ab', label: '25' },
@@ -36,7 +40,10 @@ export const MAP_LAYERS: LayerSpec[] = [
     stationColorMetric: 'sub',
     description:
       'Combina regularidade térmica medida diretamente no termômetro (55%) com regularidade de chuva CHIRPS v3.0 na sede (45%), sem interpolar temperatura.',
+    gradeDescription:
+      'Combina regularidade térmica da grade topográfica 3D (55%) com regularidade de chuva CHIRPS v3.0 (45%) para todos os 5.570 municípios.',
     sourceNote: 'Termômetros reais (55%) + CHIRPS v3.0 (45%) · zero interpolação térmica',
+    gradeSourceNote: 'Grade topográfica 3D (55%) + CHIRPS v3.0 (45%) · 5.570 sedes',
     stops: [
       { value: 30, color: '#a63e26', label: '30 · intenso' },
       { value: 48, color: '#dd9352', label: '48' },
@@ -55,7 +62,10 @@ export const MAP_LAYERS: LayerSpec[] = [
     stationColorMetric: 'ts',
     description:
       'Média amena (~20,5 °C), baixa carga de dias ≥ 32 °C e menor variação térmica observada diretamente em cada estação na janela ativa.',
+    gradeDescription:
+      'Média amena (~20,5 °C), baixa carga de dias ≥ 32 °C e menor variação térmica na grade topográfica 3D homogeneizada (5.570 sedes).',
     sourceNote: 'Termômetros reais (INMET / redes estaduais) · índice 0–100',
+    gradeSourceNote: 'Grade topográfica 3D homogeneizada · 5.570 sedes',
     stops: [
       { value: 20, color: '#9e2f24', label: '20 · intenso' },
       { value: 42, color: '#dc854c', label: '42' },
@@ -75,7 +85,10 @@ export const MAP_LAYERS: LayerSpec[] = [
     stationColorMetric: 'ttr',
     description:
       'Inclinação Theil-Sen da temperatura média anual medida diretamente em estações com cobertura no início e no fim da janela (requer ≥ 10 anos).',
+    gradeDescription:
+      'Inclinação Theil-Sen do campo de anomalia homogeneizado (207 estações de série longa, sem saltos de rede) na janela selecionada.',
     sourceNote: 'Termômetros reais com série longa · Theil-Sen observado',
+    gradeSourceNote: 'Campo de anomalia homogeneizado (207 séries longas) · Theil-Sen',
     stops: [
       { value: 0.0, color: '#45948c', label: '0,0°' },
       { value: 0.15, color: '#e2ebe4', label: '+0,15°' },
@@ -142,6 +155,7 @@ export const MAP_LAYERS: LayerSpec[] = [
 ];
 
 const monthlyCache = new Map<string, Record<string, MunicipalityMonthly>>();
+let topo3dPromise: Promise<{ cubes: Topo3dCubes; meta: Topo3dMeta }> | null = null;
 const DATA_BASE = `${import.meta.env.BASE_URL}data`;
 
 export async function loadInitialData(): Promise<{
@@ -182,6 +196,27 @@ export async function loadInitialData(): Promise<{
   };
 }
 
+/** Lazy-loaded strictly when ?modo=grade is activated (0 bytes fetched on default station-only site). */
+export function loadTopo3dData(nMuns: number): Promise<{ cubes: Topo3dCubes; meta: Topo3dMeta }> {
+  if (!topo3dPromise) {
+    topo3dPromise = Promise.all([
+      fetch(`${DATA_BASE}/cubes/topo3d_tmean_i16.bin`).then((r) => r.arrayBuffer()),
+      fetch(`${DATA_BASE}/cubes/topo3d_h32_u16.bin`).then((r) => r.arrayBuffer()),
+      fetch(`${DATA_BASE}/cubes/topo3d_elev_u16.bin`).then((r) => r.arrayBuffer()),
+      fetch(`${DATA_BASE}/topo3d_meta.json`).then((r) => r.json() as Promise<Topo3dMeta>),
+    ]).then(([tBuf, hBuf, eBuf, meta]) => ({
+      cubes: {
+        nMuns,
+        tmeanAnn: new Int16Array(tBuf),
+        h32Ann: new Uint16Array(hBuf),
+        elevM: new Uint16Array(eBuf),
+      },
+      meta,
+    }));
+  }
+  return topo3dPromise;
+}
+
 export async function loadMunMonthly(uf: string, id: string): Promise<MunicipalityMonthly | null> {
   if (!monthlyCache.has(uf)) {
     const res = await fetch(`${DATA_BASE}/series/${uf}.json`);
@@ -198,4 +233,15 @@ export function sliceMunRain(cube: RainCube, munIdx: number): number[] {
     rain[i] = cube.chirpsAnn[base + i];
   }
   return rain;
+}
+
+export function sliceTopo3dAnnual(cubes: Topo3dCubes, munIdx: number): { tmean: number[]; h32: number[] } {
+  const base = munIdx * 45;
+  const tmean: number[] = new Array(45);
+  const h32: number[] = new Array(45);
+  for (let i = 0; i < 45; i++) {
+    tmean[i] = Number((cubes.tmeanAnn[base + i] * 0.01).toFixed(2));
+    h32[i] = cubes.h32Ann[base + i];
+  }
+  return { tmean, h32 };
 }

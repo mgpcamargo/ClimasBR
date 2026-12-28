@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { MunicipalitySummary, ObservedStation } from '../types';
-import type { ComputedMunRain, ComputedStationMetrics } from '../lib/windowStats';
+import type { ComputedMunRain, ComputedStationMetrics, ComputedTopo3dMetrics } from '../lib/windowStats';
 import { exactTheilSenXY } from '../lib/windowStats';
 import {
   YEARS,
@@ -17,8 +17,11 @@ interface Props {
   mun: MunicipalitySummary;
   dynRain: ComputedMunRain;
   rainAnnual: number[];
+  topo3d: ComputedTopo3dMetrics | null;
+  topo3dAnnual: { tmean: number[]; h32: number[] } | null;
   activeStation: ObservedStation | null;
   dynStation: ComputedStationMetrics | null;
+  pValTemp: number | null;
   pValRain: number | null;
   startYear: number;
   endYear: number;
@@ -28,8 +31,11 @@ export function TrendChart({
   mun,
   dynRain,
   rainAnnual,
+  topo3d,
+  topo3dAnnual,
   activeStation,
   dynStation,
+  pValTemp,
   pValRain,
   startYear,
   endYear,
@@ -37,8 +43,8 @@ export function TrendChart({
   const [mode, setMode] = useState<SeriesMode>('hot32');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  // Without an observed thermometer, fall back strictly to CHIRPS rainfall (zero interpolated temperature)
-  const effectiveMode: SeriesMode = !activeStation && mode !== 'rain' ? 'rain' : mode;
+  const hasThermalSeries = Boolean(activeStation || (topo3d && topo3dAnnual));
+  const effectiveMode: SeriesMode = !hasThermalSeries && mode !== 'rain' ? 'rain' : mode;
 
   const W = 400;
   const H = 180;
@@ -109,10 +115,49 @@ export function TrendChart({
       };
     }
 
-    // CHIRPS v3.0 rainfall (1981-2025)
     const i0 = startYear - 1981;
     const i1 = endYear - 1981;
     const winXs = YEARS.slice(i0, i1 + 1);
+
+    if (topo3d && topo3dAnnual && effectiveMode !== 'rain') {
+      const raw = effectiveMode === 'temp' ? topo3dAnnual.tmean : topo3dAnnual.h32;
+      const winYs = raw.slice(i0, i1 + 1);
+      if (effectiveMode === 'temp') {
+        const minV = Math.floor((Math.min(...raw) - 0.5) * 2) / 2;
+        const maxV = Math.ceil((Math.max(...raw) + 0.5) * 2) / 2;
+        const fit = span >= 10 ? exactTheilSenXY(winXs, winYs) : null;
+        const trendText =
+          topo3d.ttr !== null && pValTemp !== null
+            ? `${formatSigned2(topo3d.ttr)} °C/déc. (${formatPValue(pValTemp)}) · Grade 3D`
+            : `Média em ${startYear}–${endYear}: ${format1(topo3d.tm)} °C (Grade 3D)`;
+        return {
+          vals: raw as (number | null)[],
+          normal: topo3d.tm,
+          fit,
+          fitStart: startYear,
+          fitEnd: endYear,
+          minV,
+          maxV,
+          trendText,
+        };
+      }
+      const maxV = Math.max(10, Math.ceil((Math.max(...raw, 5) * 1.15) / 10) * 10);
+      const trendText =
+        span >= 12
+          ? `Grade 3D (${startYear}–${endYear}): ${format1(topo3d.h32)} d/ano (${format1(topo3d.h32First)} → ${format1(topo3d.h32Last)})`
+          : `Grade 3D (${startYear}–${endYear}): ${format1(topo3d.h32)} d/ano`;
+      return {
+        vals: raw as (number | null)[],
+        normal: topo3d.h32,
+        fit: null,
+        fitStart: startYear,
+        fitEnd: endYear,
+        minV: 0,
+        maxV,
+        trendText,
+      };
+    }
+
     const winYs = rainAnnual.slice(i0, i1 + 1);
     const maxV = Math.max(400, Math.ceil((Math.max(...rainAnnual, 300) * 1.1) / 200) * 200);
     const fit = span >= 10 ? exactTheilSenXY(winXs, winYs) : null;
@@ -130,7 +175,7 @@ export function TrendChart({
       maxV,
       trendText,
     };
-  }, [effectiveMode, activeStation, dynStation, rainAnnual, mun, dynRain, pValRain, startYear, endYear]);
+  }, [effectiveMode, activeStation, dynStation, topo3d, topo3dAnnual, rainAnnual, mun, dynRain, pValTemp, pValRain, startYear, endYear]);
 
   const { vals, normal, fit, fitStart, fitEnd, minV, maxV, trendText } = seriesData;
   const span = Math.max(1e-6, maxV - minV);
@@ -174,8 +219,8 @@ export function TrendChart({
           <button
             type="button"
             role="tab"
-            disabled={!activeStation}
-            title={!activeStation ? 'Selecione uma estação observada para ver a série térmica' : undefined}
+            disabled={!hasThermalSeries}
+            title={!hasThermalSeries ? 'Selecione uma estação observada para ver a série térmica' : undefined}
             aria-selected={effectiveMode === 'hot32'}
             className={effectiveMode === 'hot32' ? 'active' : ''}
             onClick={() => setMode('hot32')}
@@ -185,8 +230,8 @@ export function TrendChart({
           <button
             type="button"
             role="tab"
-            disabled={!activeStation}
-            title={!activeStation ? 'Selecione uma estação observada para ver a série térmica' : undefined}
+            disabled={!hasThermalSeries}
+            title={!hasThermalSeries ? 'Selecione uma estação observada para ver a série térmica' : undefined}
             aria-selected={effectiveMode === 'temp'}
             className={effectiveMode === 'temp' ? 'active' : ''}
             onClick={() => setMode('temp')}
@@ -234,7 +279,7 @@ export function TrendChart({
           )
         ) : (
           <span className="muted">
-            Faixa destacada: janela ativa ({startYear}–{endYear}) · lacunas preservadas sem preenchimento
+            Faixa destacada: janela ativa ({startYear}–{endYear}) · reta tracejada: tendência Theil-Sen
           </span>
         )}
       </div>
@@ -243,7 +288,7 @@ export function TrendChart({
         viewBox={`0 0 ${W} ${H}`}
         className="chart-svg"
         role="img"
-        aria-label="Série anual observada 1981 a 2025"
+        aria-label="Série anual 1981 a 2025"
         onMouseLeave={() => setHoverIdx(null)}
       >
         {(startYear > 1981 || endYear < 2025) && (

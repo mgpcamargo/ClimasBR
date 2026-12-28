@@ -1,6 +1,27 @@
+export type ViewMode = 'obs' | 'grade';
+
 export interface StationRef {
   id: string;
   dk: number;
+}
+
+export interface Topo3dMeta {
+  method: string;
+  loocv: {
+    n_stations_loocv: number;
+    n_stations_spatial: number;
+    n_stations_anomaly: number;
+    period: string;
+    gamma_tmean_c_per_km: number;
+    gamma_tmax_c_per_km: number;
+    alpha_z_km_per_km: number;
+    tmean_mae_c: number;
+    tmean_bias_c: number;
+    tmean_r2: number;
+    h32_mae_days: number;
+    h32_bias_days: number;
+    h32_r2: number;
+  };
 }
 
 export interface MunicipalitySummary {
@@ -67,6 +88,8 @@ export interface LayerSpec {
   needsTrend?: boolean;
   stationColorMetric?: 'h32' | 'sub' | 'ts' | 'ttr';
   description: string;
+  gradeDescription?: string;
   sourceNote: string;
+  gradeSourceNote?: string;
   stops: { value: number; color: string; label: string }[];
 }
