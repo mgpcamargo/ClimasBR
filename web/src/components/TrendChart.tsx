@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { MunicipalitySummary, ObservedStation } from '../types';
-import type { ComputedMunMetrics, ComputedStationMetrics } from '../lib/windowStats';
+import type { ComputedMunRain, ComputedStationMetrics } from '../lib/windowStats';
 import { exactTheilSenXY } from '../lib/windowStats';
 import {
   YEARS,
@@ -15,11 +15,10 @@ type SeriesMode = 'hot32' | 'temp' | 'rain';
 
 interface Props {
   mun: MunicipalitySummary;
-  dynMun: ComputedMunMetrics;
-  annual: { rain: number[]; tmean: number[]; h32: number[]; rx1: number[] };
+  dynRain: ComputedMunRain;
+  rainAnnual: number[];
   activeStation: ObservedStation | null;
   dynStation: ComputedStationMetrics | null;
-  pValTemp: number | null;
   pValRain: number | null;
   startYear: number;
   endYear: number;
@@ -27,17 +26,19 @@ interface Props {
 
 export function TrendChart({
   mun,
-  dynMun,
-  annual,
+  dynRain,
+  rainAnnual,
   activeStation,
   dynStation,
-  pValTemp,
   pValRain,
   startYear,
   endYear,
 }: Props) {
   const [mode, setMode] = useState<SeriesMode>('hot32');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  // Without an observed thermometer, fall back strictly to CHIRPS rainfall (zero interpolated temperature)
+  const effectiveMode: SeriesMode = !activeStation && mode !== 'rain' ? 'rain' : mode;
 
   const W = 400;
   const H = 180;
@@ -51,10 +52,10 @@ export function TrendChart({
   const seriesData = useMemo(() => {
     const span = endYear - startYear + 1;
 
-    if (activeStation && mode !== 'rain') {
+    if (activeStation && effectiveMode !== 'rain') {
       const mapYr = new Map<number, number>();
       for (let i = 0; i < activeStation.yrs.length; i++) {
-        mapYr.set(activeStation.yrs[i], mode === 'temp' ? activeStation.ytm[i] : activeStation.yh32[i]);
+        mapYr.set(activeStation.yrs[i], effectiveMode === 'temp' ? activeStation.ytm[i] : activeStation.yh32[i]);
       }
       const vals: (number | null)[] = YEARS.map((y) => (mapYr.has(y) ? mapYr.get(y)! : null));
       const finite = vals.filter((v): v is number => v !== null);
@@ -69,7 +70,7 @@ export function TrendChart({
         }
       }
 
-      if (mode === 'temp') {
+      if (effectiveMode === 'temp') {
         const minV = finite.length ? Math.floor((Math.min(...finite) - 0.5) * 2) / 2 : 10;
         const maxV = finite.length ? Math.ceil((Math.max(...finite) + 0.5) * 2) / 2 : 30;
         const fit = dynStation?.hasTrend && inWinX.length >= 5 ? exactTheilSenXY(inWinX, inWinY) : null;
@@ -90,57 +91,46 @@ export function TrendChart({
           maxV,
           trendText,
         };
-      } else {
-        const maxV = Math.max(10, Math.ceil((Math.max(...finite, 5) * 1.15) / 10) * 10);
-        const trendText = dynStation
-          ? `Média em ${startYear}–${endYear}: ${format1(dynStation.h32)} d/ano (${dynStation.ny} anos obs.)`
-          : `Estação sem cobertura suficiente em ${startYear}–${endYear}`;
-        return {
-          vals,
-          normal: dynStation?.h32 ?? 0,
-          fit: null,
-          fitStart: startYear,
-          fitEnd: endYear,
-          minV: 0,
-          maxV,
-          trendText,
-        };
       }
+
+      const maxV = Math.max(10, Math.ceil((Math.max(...finite, 5) * 1.15) / 10) * 10);
+      const trendText = dynStation
+        ? `Média em ${startYear}–${endYear}: ${format1(dynStation.h32)} d/ano (${dynStation.ny} anos obs.)`
+        : `Estação sem cobertura suficiente em ${startYear}–${endYear}`;
+      return {
+        vals,
+        normal: dynStation?.h32 ?? 0,
+        fit: null,
+        fitStart: startYear,
+        fitEnd: endYear,
+        minV: 0,
+        maxV,
+        trendText,
+      };
     }
 
-    // Grid mode (BR-DWGD 0.1 deg for Temp / >=32C; CHIRPS v3.0 0.05 deg for Rain)
-    const raw = mode === 'temp' ? annual.tmean : mode === 'hot32' ? annual.h32 : annual.rain;
+    // CHIRPS v3.0 rainfall (1981-2025)
     const i0 = startYear - 1981;
     const i1 = endYear - 1981;
     const winXs = YEARS.slice(i0, i1 + 1);
-    const winYs = raw.slice(i0, i1 + 1);
-
-    if (mode === 'temp') {
-      const minV = Math.floor((Math.min(...raw) - 0.5) * 2) / 2;
-      const maxV = Math.ceil((Math.max(...raw) + 0.5) * 2) / 2;
-      const fit = span >= 10 ? exactTheilSenXY(winXs, winYs) : null;
-      const trendText =
-        dynMun.ttr !== null && pValTemp !== null
-          ? `${formatSigned2(dynMun.ttr)} °C/déc. (${formatPValue(pValTemp)}) · ${startYear}–${endYear}`
-          : `Média em ${startYear}–${endYear}: ${format1(dynMun.tm)} °C (tendência requer ≥ 10 anos)`;
-      return { vals: raw as (number | null)[], normal: mun.t81, fit, fitStart: startYear, fitEnd: endYear, minV, maxV, trendText };
-    }
-    if (mode === 'hot32') {
-      const maxV = Math.max(10, Math.ceil((Math.max(...raw, 5) * 1.15) / 10) * 10);
-      const trendText =
-        span >= 12
-          ? `${startYear}–${endYear}: média ${format1(dynMun.h32)} d/ano (${format1(dynMun.h32First)} → ${format1(dynMun.h32Last)})`
-          : `${startYear}–${endYear}: média ${format1(dynMun.h32)} d/ano`;
-      return { vals: raw as (number | null)[], normal: dynMun.h32, fit: null, fitStart: startYear, fitEnd: endYear, minV: 0, maxV, trendText };
-    }
-    const maxV = Math.max(400, Math.ceil((Math.max(...raw, 300) * 1.1) / 200) * 200);
+    const winYs = rainAnnual.slice(i0, i1 + 1);
+    const maxV = Math.max(400, Math.ceil((Math.max(...rainAnnual, 300) * 1.1) / 200) * 200);
     const fit = span >= 10 ? exactTheilSenXY(winXs, winYs) : null;
     const trendText =
-      dynMun.tr !== null && pValRain !== null
-        ? `${formatSigned1(dynMun.tr)}%/déc. (${formatPValue(pValRain)}) · ${startYear}–${endYear}`
-        : `Média em ${startYear}–${endYear}: ${formatInt(dynMun.pa)} mm/ano`;
-    return { vals: raw as (number | null)[], normal: mun.p81, fit, fitStart: startYear, fitEnd: endYear, minV: 0, maxV, trendText };
-  }, [mode, activeStation, dynStation, annual, mun, dynMun, pValTemp, pValRain, startYear, endYear]);
+      dynRain.tr !== null && pValRain !== null
+        ? `${formatSigned1(dynRain.tr)}%/déc. (${formatPValue(pValRain)}) · ${startYear}–${endYear}`
+        : `Média em ${startYear}–${endYear}: ${formatInt(dynRain.pa)} mm/ano`;
+    return {
+      vals: rainAnnual as (number | null)[],
+      normal: mun.p81,
+      fit,
+      fitStart: startYear,
+      fitEnd: endYear,
+      minV: 0,
+      maxV,
+      trendText,
+    };
+  }, [effectiveMode, activeStation, dynStation, rainAnnual, mun, dynRain, pValRain, startYear, endYear]);
 
   const { vals, normal, fit, fitStart, fitEnd, minV, maxV, trendText } = seriesData;
   const span = Math.max(1e-6, maxV - minV);
@@ -157,7 +147,7 @@ export function TrendChart({
   const winW = (endYear - startYear + 1) * stepX;
 
   const tempSegments = useMemo(() => {
-    if (mode !== 'temp') return [];
+    if (effectiveMode !== 'temp') return [];
     const segs: string[] = [];
     let cur: string[] = [];
     for (let i = 0; i < vals.length; i++) {
@@ -171,7 +161,7 @@ export function TrendChart({
     }
     if (cur.length > 0) segs.push(cur.join(' '));
     return segs;
-  }, [mode, vals, minV, maxV]);
+  }, [effectiveMode, vals, minV, maxV]);
 
   return (
     <div className="chart-block">
@@ -184,8 +174,10 @@ export function TrendChart({
           <button
             type="button"
             role="tab"
-            aria-selected={mode === 'hot32'}
-            className={mode === 'hot32' ? 'active' : ''}
+            disabled={!activeStation}
+            title={!activeStation ? 'Selecione uma estação observada para ver a série térmica' : undefined}
+            aria-selected={effectiveMode === 'hot32'}
+            className={effectiveMode === 'hot32' ? 'active' : ''}
             onClick={() => setMode('hot32')}
           >
             ≥ 32 °C
@@ -193,8 +185,10 @@ export function TrendChart({
           <button
             type="button"
             role="tab"
-            aria-selected={mode === 'temp'}
-            className={mode === 'temp' ? 'active' : ''}
+            disabled={!activeStation}
+            title={!activeStation ? 'Selecione uma estação observada para ver a série térmica' : undefined}
+            aria-selected={effectiveMode === 'temp'}
+            className={effectiveMode === 'temp' ? 'active' : ''}
             onClick={() => setMode('temp')}
           >
             Temp.
@@ -202,8 +196,8 @@ export function TrendChart({
           <button
             type="button"
             role="tab"
-            aria-selected={mode === 'rain'}
-            className={mode === 'rain' ? 'active' : ''}
+            aria-selected={effectiveMode === 'rain'}
+            className={effectiveMode === 'rain' ? 'active' : ''}
             onClick={() => setMode('rain')}
           >
             Chuva
@@ -218,13 +212,13 @@ export function TrendChart({
               <strong>{YEARS[active]}</strong>
               <span className="muted">Sem ano completo na estação</span>
             </>
-          ) : mode === 'temp' ? (
+          ) : effectiveMode === 'temp' ? (
             <>
               <strong>{YEARS[active]}</strong>
               <span>{format1(activeVal)} °C</span>
               <span className="muted">({formatSigned1(activeVal - normal)} °C vs. ref.)</span>
             </>
-          ) : mode === 'hot32' ? (
+          ) : effectiveMode === 'hot32' ? (
             <>
               <strong>{YEARS[active]}</strong>
               <span>{formatInt(activeVal)} dias ≥ 32 °C</span>
@@ -240,7 +234,7 @@ export function TrendChart({
           )
         ) : (
           <span className="muted">
-            Faixa destacada: janela ativa ({startYear}–{endYear}) · reta tracejada: tendência Theil-Sen
+            Faixa destacada: janela ativa ({startYear}–{endYear}) · lacunas preservadas sem preenchimento
           </span>
         )}
       </div>
@@ -249,10 +243,9 @@ export function TrendChart({
         viewBox={`0 0 ${W} ${H}`}
         className="chart-svg"
         role="img"
-        aria-label="Série anual 1981 a 2025"
+        aria-label="Série anual observada 1981 a 2025"
         onMouseLeave={() => setHoverIdx(null)}
       >
-        {/* Active slider window highlight band */}
         {(startYear > 1981 || endYear < 2025) && (
           <rect x={winX0} y={padT} width={winW} height={plotH} fill="#1d5b4c" fillOpacity={0.07} />
         )}
@@ -261,7 +254,7 @@ export function TrendChart({
           <g key={`yt-${idx}`}>
             <line x1={padL} x2={W - padR} y1={yAt(tv)} y2={yAt(tv)} className="grid-line" />
             <text x={padL - 5} y={yAt(tv) + 3} textAnchor="end" className="axis-label">
-              {mode === 'temp' ? `${format1(tv)}°` : formatInt(tv)}
+              {effectiveMode === 'temp' ? `${format1(tv)}°` : formatInt(tv)}
             </text>
           </g>
         ))}
@@ -276,7 +269,7 @@ export function TrendChart({
           strokeDasharray="3,3"
         />
 
-        {mode === 'temp' ? (
+        {effectiveMode === 'temp' ? (
           <>
             {tempSegments.map((d, idx) => (
               <path key={idx} d={d} fill="none" stroke="#a6361b" strokeWidth={1.5} strokeOpacity={0.85} />
@@ -309,7 +302,7 @@ export function TrendChart({
               />
             )}
           </>
-        ) : mode === 'hot32' ? (
+        ) : effectiveMode === 'hot32' ? (
           vals.map((v, i) => {
             if (v === null) return null;
             const bw = Math.max(2, stepX * 0.72);

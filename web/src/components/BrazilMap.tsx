@@ -4,15 +4,14 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { MapLayerId, MunicipalitySummary, ObservedStation } from '../types';
-import type { ComputedMunMetrics, ComputedStationMetrics } from '../lib/windowStats';
+import type { ComputedMunRain, ComputedStationMetrics } from '../lib/windowStats';
 import { MAP_LAYERS } from '../lib/data';
 
 interface Props {
   municipalities: MunicipalitySummary[];
-  munMetrics: Map<string, ComputedMunMetrics>;
+  munRain: Map<string, ComputedMunRain>;
   stations: ObservedStation[];
   stationMetrics: Map<string, ComputedStationMetrics>;
-  showStationsOverlay: boolean;
   ufsGeoJson: GeoJSON.FeatureCollection;
   topoJson: Record<string, unknown>;
   activeLayer: MapLayerId;
@@ -66,8 +65,12 @@ const UF_LABELS: { uf: string; lon: number; lat: number }[] = [
   { uf: 'TO', lon: -48.3, lat: -10.2 },
 ];
 
-function buildFeatureStateColorExpr(layerId: MapLayerId): maplibregl.ExpressionSpecification {
+function buildMunFillColor(layerId: MapLayerId): maplibregl.ExpressionSpecification | string {
   const spec = MAP_LAYERS.find((l) => l.id === layerId)!;
+  if (spec.mapKind === 'stations') {
+    // Pure parchment paper base for zero-interpolation observed thermometer views
+    return '#e5e0d5';
+  }
   const stopsExpr: unknown[] = ['interpolate', ['linear'], ['feature-state', 'v']];
   for (const stop of spec.stops) {
     stopsExpr.push(stop.value, stop.color);
@@ -77,7 +80,7 @@ function buildFeatureStateColorExpr(layerId: MapLayerId): maplibregl.ExpressionS
 
 function buildStationColorExpr(layerId: MapLayerId): maplibregl.ExpressionSpecification | string {
   const spec = MAP_LAYERS.find((l) => l.id === layerId)!;
-  if (!spec.stationColorMetric) {
+  if (spec.mapKind !== 'stations') {
     return '#596066';
   }
   const stopsExpr: unknown[] = ['interpolate', ['linear'], ['get', 'sv']];
@@ -87,27 +90,23 @@ function buildStationColorExpr(layerId: MapLayerId): maplibregl.ExpressionSpecif
   return ['case', ['==', ['typeof', ['get', 'sv']], 'number'], stopsExpr, '#8b8f94'] as unknown as maplibregl.ExpressionSpecification;
 }
 
-function getMunLayerValue(
+function getMunRainLayerValue(
   mun: MunicipalitySummary,
-  dyn: ComputedMunMetrics | undefined,
+  dyn: ComputedMunRain | undefined,
   layerId: MapLayerId
 ): number | null {
   if (layerId === 'secos') return mun.dry;
   if (!dyn) return null;
-  if (layerId === 'combinado') return dyn.sub;
-  if (layerId === 'reg_termica') return dyn.ts;
   if (layerId === 'reg_chuva') return dyn.st;
-  if (layerId === 'calor32') return dyn.h32;
-  if (layerId === 'aquecimento') return dyn.ttr;
-  return dyn.tr;
+  if (layerId === 'tend_chuva') return dyn.tr;
+  return null;
 }
 
 export function BrazilMap({
   municipalities,
-  munMetrics,
+  munRain,
   stations,
   stationMetrics,
-  showStationsOverlay,
   ufsGeoJson,
   topoJson,
   activeLayer,
@@ -135,7 +134,9 @@ export function BrazilMap({
     return m;
   }, [stations]);
 
-  // Decode TopoJSON once; dynamic slider values update via ultra-fast feature-state
+  const isStationLayer = MAP_LAYERS.find((l) => l.id === activeLayer)!.mapKind === 'stations';
+
+  // Decode TopoJSON once; CHIRPS rainfall choropleth updates via fast feature-state
   const munsGeoJson = useMemo(() => {
     const topo = topoJson as unknown as Topology;
     const objKey = Object.keys(topo.objects)[0];
@@ -147,7 +148,9 @@ export function BrazilMap({
     return fc;
   }, [topoJson]);
 
-  // Build filtered qualifying stations GeoJSON for current [startYear, endYear] window
+  // Build filtered qualifying stations GeoJSON for current [startYear, endYear] window.
+  // Draw hotter / more intense stations on top at national zoom so urban heat centers (e.g. Rio Saúde/Vila Militar)
+  // are never concealed underneath adjacent mountain-forest or ocean-jetty microclimate stations.
   const stationsGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
     const spec = MAP_LAYERS.find((l) => l.id === activeLayer)!;
     const features: GeoJSON.Feature[] = [];
@@ -155,23 +158,33 @@ export function BrazilMap({
       const sm = stationMetrics.get(s.id);
       if (!sm) continue;
       if (spec.needsTrend && !sm.hasTrend) continue;
-      let sv: number | null = null;
-      if (activeLayer === 'combinado') {
-        const mDyn = munMetrics.get(s.mid);
-        sv = sm.ts !== null && mDyn ? Number((0.55 * sm.ts + 0.45 * mDyn.st).toFixed(1)) : null;
-      } else if (spec.stationColorMetric === 'h32') sv = sm.h32;
-      else if (spec.stationColorMetric === 'ts') sv = sm.ts;
-      else if (spec.stationColorMetric === 'ttr') sv = sm.ttr;
-      else if (spec.stationColorMetric === 'tm') sv = sm.tm;
 
+      let sv: number | null = null;
+      let sortKey = 0;
+      if (spec.stationColorMetric === 'h32') {
+        sv = sm.h32;
+        sortKey = sv;
+      } else if (spec.stationColorMetric === 'sub') {
+        const mRain = munRain.get(s.mid);
+        sv = mRain ? Number((0.55 * sm.ts + 0.45 * mRain.st).toFixed(1)) : sm.ts;
+        sortKey = -sv;
+      } else if (spec.stationColorMetric === 'ts') {
+        sv = sm.ts;
+        sortKey = -sv;
+      } else if (spec.stationColorMetric === 'ttr') {
+        sv = sm.ttr;
+        sortKey = sv ?? -999;
+      }
+
+      if (sv === null) continue;
       features.push({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
-        properties: { id: s.id, mid: s.mid, sv },
+        properties: { id: s.id, mid: s.mid, sv, sortKey },
       });
     }
     return { type: 'FeatureCollection', features };
-  }, [stations, stationMetrics, munMetrics, activeLayer]);
+  }, [stations, stationMetrics, munRain, activeLayer]);
 
   const onSelectRef = useRef(onSelectCity);
   const onHoverRef = useRef(onHoverTarget);
@@ -182,11 +195,14 @@ export function BrazilMap({
   syncFeatureStates.current = () => {
     const map = mapRef.current;
     if (!map || !loadedRef.current) return;
-    for (const m of municipalities) {
-      const val = getMunLayerValue(m, munMetrics.get(m.id), activeLayer);
-      map.setFeatureState({ source: 'muns', id: m.id }, { v: val });
+    const spec = MAP_LAYERS.find((l) => l.id === activeLayer)!;
+    if (spec.mapKind === 'choropleth') {
+      for (const m of municipalities) {
+        const val = getMunRainLayerValue(m, munRain.get(m.id), activeLayer);
+        map.setFeatureState({ source: 'muns', id: m.id }, { v: val });
+      }
     }
-    map.setPaintProperty('muns-fill', 'fill-color', buildFeatureStateColorExpr(activeLayer));
+    map.setPaintProperty('muns-fill', 'fill-color', buildMunFillColor(activeLayer));
   };
 
   useEffect(() => {
@@ -232,8 +248,8 @@ export function BrazilMap({
         type: 'fill',
         source: 'muns',
         paint: {
-          'fill-color': buildFeatureStateColorExpr(activeLayer),
-          'fill-opacity': 0.94,
+          'fill-color': buildMunFillColor(activeLayer),
+          'fill-opacity': 0.96,
         },
       });
 
@@ -241,10 +257,10 @@ export function BrazilMap({
         id: 'muns-line',
         type: 'line',
         source: 'muns',
-        minzoom: 5.5,
+        minzoom: 5.2,
         paint: {
           'line-color': 'rgba(24, 26, 27, 0.14)',
-          'line-width': ['interpolate', ['linear'], ['zoom'], 5.5, 0.25, 9, 0.75],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 5.2, 0.25, 9, 0.75],
         },
       });
 
@@ -253,8 +269,8 @@ export function BrazilMap({
         type: 'line',
         source: 'ufs',
         paint: {
-          'line-color': 'rgba(28, 30, 32, 0.42)',
-          'line-width': ['interpolate', ['linear'], ['zoom'], 3.5, 0.85, 7, 1.5],
+          'line-color': 'rgba(28, 30, 32, 0.38)',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 3.5, 0.85, 7, 1.45],
         },
       });
 
@@ -263,7 +279,7 @@ export function BrazilMap({
         type: 'line',
         source: 'muns',
         filter: ['==', ['get', 'id'], ''],
-        paint: { 'line-color': '#181a1b', 'line-width': 1.7 },
+        paint: { 'line-color': '#181a1b', 'line-width': 1.5 },
       });
 
       map.addLayer({
@@ -271,7 +287,7 @@ export function BrazilMap({
         type: 'line',
         source: 'muns',
         filter: ['==', ['get', 'id'], ''],
-        paint: { 'line-color': '#256078', 'line-width': 2.4 },
+        paint: { 'line-color': '#256078', 'line-width': 2.2 },
       });
 
       map.addLayer({
@@ -279,22 +295,23 @@ export function BrazilMap({
         type: 'line',
         source: 'muns',
         filter: ['==', ['get', 'id'], ''],
-        paint: { 'line-color': '#111315', 'line-width': 2.6 },
+        paint: { 'line-color': '#111315', 'line-width': 2.3 },
       });
 
-      // Toggleable observed thermometer dots (dynamically filtered by [startYear, endYear])
+      // Strictly observed Brazilian thermometers (zero spatial interpolation)
       map.addLayer({
         id: 'stations-circle',
         type: 'circle',
         source: 'stations',
         layout: {
-          visibility: showStationsOverlay ? 'visible' : 'none',
+          visibility: isStationLayer ? 'visible' : 'none',
+          'circle-sort-key': ['get', 'sortKey'],
         },
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 3.2, 3.6, 6, 5.6, 9, 8.0],
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 3.2, 4.3, 6, 6.2, 9, 8.6],
           'circle-color': buildStationColorExpr(activeLayer),
-          'circle-stroke-color': '#141618',
-          'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 3.2, 0.85, 7, 1.4],
+          'circle-stroke-color': '#f7f5f0',
+          'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 3.2, 1.15, 7, 1.65],
           'circle-opacity': 0.96,
         },
       });
@@ -303,10 +320,13 @@ export function BrazilMap({
         id: 'station-selected',
         type: 'circle',
         source: 'stations',
+        layout: {
+          visibility: isStationLayer ? 'visible' : 'none',
+        },
         filter: ['==', ['get', 'id'], ''],
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 3.2, 7.5, 7, 10.5],
-          'circle-color': 'rgba(255, 255, 255, 0.25)',
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 3.2, 7.6, 7, 10.6],
+          'circle-color': 'rgba(255, 255, 255, 0.18)',
           'circle-stroke-color': '#111315',
           'circle-stroke-width': 2.3,
         },
@@ -372,20 +392,20 @@ export function BrazilMap({
     };
   }, [munsGeoJson, ufsGeoJson, munById, stnById]);
 
-  // Fast feature-state repaint whenever activeLayer or [startYear, endYear] metrics change
   useEffect(() => {
     syncFeatureStates.current();
-  }, [activeLayer, munMetrics, municipalities]);
+  }, [activeLayer, munRain, municipalities]);
 
-  // Update station overlay source & visibility whenever window or toggle changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !loadedRef.current) return;
     const src = map.getSource('stations') as maplibregl.GeoJSONSource | undefined;
     if (src) src.setData(stationsGeoJson);
-    map.setLayoutProperty('stations-circle', 'visibility', showStationsOverlay ? 'visible' : 'none');
+    const vis = isStationLayer ? 'visible' : 'none';
+    map.setLayoutProperty('stations-circle', 'visibility', vis);
+    map.setLayoutProperty('station-selected', 'visibility', vis);
     map.setPaintProperty('stations-circle', 'circle-color', buildStationColorExpr(activeLayer));
-  }, [stationsGeoJson, showStationsOverlay, activeLayer]);
+  }, [stationsGeoJson, isStationLayer, activeLayer]);
 
   useEffect(() => {
     const map = mapRef.current;

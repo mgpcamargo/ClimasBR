@@ -1,5 +1,5 @@
 import type { MunicipalityMonthly, MunicipalitySummary, ObservedStation } from '../types';
-import type { ComputedMunMetrics, ComputedStationMetrics } from './windowStats';
+import type { ComputedMunRain, ComputedStationMetrics } from './windowStats';
 
 export const YEARS = Array.from({ length: 45 }, (_, i) => 1981 + i);
 export const MONTHS_PT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
@@ -31,41 +31,35 @@ export function normalizeText(s: string): string {
     .trim();
 }
 
-export function buildGridVerdictText(
+export function buildRainOnlyVerdictText(
   mun: MunicipalitySummary,
-  dyn: ComputedMunMetrics,
-  pValTemp: number | null,
+  dynRain: ComputedMunRain,
   pValRain: number | null,
   y0: number,
   y1: number
 ): string {
   const span = y1 - y0 + 1;
-  const tempTrend =
-    dyn.ttr !== null && pValTemp !== null
-      ? pValTemp < 0.05
-        ? `, com tendência de ${formatSigned2(dyn.ttr)} °C/década (${formatPValue(pValTemp)})`
-        : `, sem tendência térmica significativa (${formatSigned2(dyn.ttr)} °C/década, ${formatPValue(pValTemp)})`
-      : '';
-
   const rainTrend =
-    dyn.tr !== null && pValRain !== null
+    dynRain.tr !== null && pValRain !== null
       ? pValRain < 0.05
-        ? dyn.tr < 0
-          ? `, tendência de queda nas chuvas (${formatSigned1(dyn.tr)}%/década, ${formatPValue(pValRain)})`
-          : `, tendência de aumento nas chuvas (${formatSigned1(dyn.tr)}%/década, ${formatPValue(pValRain)})`
-        : `, sem tendência significativa nas chuvas (${formatSigned1(dyn.tr)}%/década, ${formatPValue(pValRain)})`
+        ? dynRain.tr < 0
+          ? `, com tendência de queda (${formatSigned1(dynRain.tr)}%/década, ${formatPValue(pValRain)})`
+          : `, com tendência de aumento (${formatSigned1(dynRain.tr)}%/década, ${formatPValue(pValRain)})`
+        : `, sem tendência significativa (${formatSigned1(dynRain.tr)}%/década, ${formatPValue(pValRain)})`
       : '';
 
-  const hotLine =
-    span >= 12
-      ? `Os dias com máxima ≥ 32 °C foram em média ${format1(dyn.h32)}/ano (passando de ${format1(dyn.h32First)} para ${format1(dyn.h32Last)}/ano entre o início e o fim da janela).`
-      : `Registrou média de ${format1(dyn.h32)} dias/ano com máxima ≥ 32 °C.`;
+  const dryPart =
+    mun.dry === 0
+      ? 'sem meses secos (< 60 mm)'
+      : `${mun.dry} ${mun.dry === 1 ? 'mês seco' : 'meses secos'} (< 60 mm)`;
 
-  return `Entre ${y0} e ${y1} (${span} anos), a sede de ${mun.n} (${mun.uf}) registrou temperatura média de ${format1(dyn.tm)} °C (BR-DWGD 0,1°)${tempTrend} e chuva média de ${formatInt(dyn.pa)} mm/ano (CHIRPS v3.0)${rainTrend}. ${hotLine}`;
+  return `Entre ${y0} e ${y1} (${span} anos), a sede de ${mun.n} (${mun.uf}) registrou chuva média de ${formatInt(dynRain.pa)} mm/ano (CHIRPS v3.0)${rainTrend} e ${dryPart}. Não há termômetro real qualificado a ≤ 10,5 km nesta janela — selecione uma estação próxima acima ou ajuste o período.`;
 }
 
 export function buildStationVerdictText(
   mun: MunicipalitySummary,
+  dynRain: ComputedMunRain,
+  pValRain: number | null,
   stn: ObservedStation,
   dynStn: ComputedStationMetrics | null,
   distKm: number | null,
@@ -74,53 +68,66 @@ export function buildStationVerdictText(
 ): string {
   const altPart = stn.alt != null ? `, ${formatInt(stn.alt)} m` : '';
   const wherePart =
-    distKm != null && distKm > 15
+    distKm != null && distKm > 10.5
       ? `Na estação observada ${stn.nm} (cód. ${stn.id}${altPart}, a ${format1(distKm)} km de ${mun.n})`
       : `Na estação observada ${stn.nm} (cód. ${stn.id}${altPart})`;
 
   if (!dynStn) {
-    return `${wherePart}, não há anos completos suficientes (≥ 50% de cobertura) dentro da janela ${y0}–${y1} para calcular climatologia confiável. Amplie ou ajuste o período no controle deslizante.`;
+    return `${wherePart}, não há anos completos suficientes (≥ 50% de cobertura) dentro da janela ${y0}–${y1} para calcular climatologia térmica confiável. Ajuste o período no controle deslizante ou escolha outro termômetro.`;
   }
 
   const trendPart =
     dynStn.hasTrend && dynStn.ttr !== null && dynStn.tpv !== null
       ? dynStn.tpv < 0.05
         ? `, com tendência observada de ${formatSigned2(dynStn.ttr)} °C/década (${formatPValue(dynStn.tpv)})`
-        : `, sem tendência significativa (${formatSigned2(dynStn.ttr)} °C/década, ${formatPValue(dynStn.tpv)})`
+        : `, sem tendência térmica significativa (${formatSigned2(dynStn.ttr)} °C/década, ${formatPValue(dynStn.tpv)})`
       : '';
 
-  return `${wherePart}, nos ${dynStn.ny} anos completos observados entre ${dynStn.y0} e ${dynStn.y1}, a temperatura média foi de ${format1(dynStn.tm)} °C${trendPart}, com média de ${format1(dynStn.h32)} dias/ano ≥ 32 °C (${format1(dynStn.h35)} dias/ano ≥ 35 °C).`;
+  const rainTrend =
+    dynRain.tr !== null && pValRain !== null && pValRain < 0.05
+      ? ` (${formatSigned1(dynRain.tr)}%/década, ${formatPValue(pValRain)})`
+      : '';
+
+  return `${wherePart}, nos ${dynStn.ny} anos completos observados entre ${dynStn.y0} e ${dynStn.y1}, a temperatura média foi de ${format1(dynStn.tm)} °C${trendPart}, com média de ${format1(dynStn.h32)} dias/ano ≥ 32 °C (${format1(dynStn.h35)} dias/ano ≥ 35 °C). Na sede de ${mun.n}, a chuva média foi de ${formatInt(dynRain.pa)} mm/ano (CHIRPS v3.0)${rainTrend}.`;
 }
 
 export function buildCityCsv(
   mun: MunicipalitySummary,
   monthly: MunicipalityMonthly | null,
-  annual: { rain: number[]; tmean: number[]; h32: number[]; rx1: number[] },
+  rainAnnual: number[],
   stn: ObservedStation | null,
   y0: number,
   y1: number
 ): string {
   const lines: string[] = [
-    `# ClimasBR v2 — Climatologia Historica (${y0}-${y1})`,
+    `# ClimasBR — Climatologia Historica Observada (${y0}-${y1})`,
     `# Municipio: ${mun.n} (${mun.uf}) | IBGE: ${mun.id} | Sede: ${mun.lat}, ${mun.lon}`,
-    `# Grade: BR-DWGD v3.2.4 (0.1 deg, 1981-2025) + CHIRPS v3.0 (0.05 deg, 1981-2025)`,
-    stn ? `# Estacao observada selecionada: ${stn.id} (${stn.nm}, ${stn.alt ?? 'n/a'} m)` : '# Estacao observada: nenhuma selecionada',
+    `# Chuva: CHIRPS v3.0 (0.05 deg, 1981-2025) | Temperatura: estritamente termometros reais (zero interpolacao)`,
+    stn
+      ? `# Estacao observada selecionada: ${stn.id} (${stn.nm}, ${stn.alt ?? 'n/a'} m)`
+      : '# Estacao observada: nenhuma selecionada',
     '',
-    'secao,periodo,chuva_chirps_mm,tmean_brdwgd_c,dias32_brdwgd,rx1day_brdwgd_mm,tmean_estacao_c,dias32_estacao',
+    'secao,periodo,chuva_chirps_mm,tmean_estacao_c,tmax_estacao_c,tmin_estacao_c,dias32_estacao,dias35_estacao',
   ];
 
   if (monthly) {
     for (let m = 0; m < 12; m++) {
       lines.push(
-        `climatologia_mensal_1981_2025,${MONTHS_PT[m]},${monthly.pm[m]},${monthly.mtm[m]},,,${stn ? stn.mtm[m] : ''},`
+        `climatologia_mensal,${MONTHS_PT[m]},${monthly.pm[m]},${stn ? stn.mtm[m] : ''},${stn ? stn.mtx[m] : ''},${stn ? stn.mtn[m] : ''},,`
       );
     }
   }
 
-  const stnMap = new Map<number, { tm: number; h32: number }>();
+  const stnMap = new Map<number, { tm: number; tx: number; tn: number; h32: number; h35: number }>();
   if (stn) {
     for (let i = 0; i < stn.yrs.length; i++) {
-      stnMap.set(stn.yrs[i], { tm: stn.ytm[i], h32: stn.yh32[i] });
+      stnMap.set(stn.yrs[i], {
+        tm: stn.ytm[i],
+        tx: stn.ytx[i],
+        tn: stn.ytn[i],
+        h32: stn.yh32[i],
+        h35: stn.yh35[i],
+      });
     }
   }
 
@@ -129,7 +136,7 @@ export function buildCityCsv(
     if (yr < y0 || yr > y1) continue;
     const o = stnMap.get(yr);
     lines.push(
-      `serie_anual,${yr},${annual.rain[i]},${annual.tmean[i]},${annual.h32[i]},${annual.rx1[i]},${o ? o.tm : ''},${o ? o.h32 : ''}`
+      `serie_anual,${yr},${rainAnnual[i]},${o ? o.tm : ''},${o ? o.tx : ''},${o ? o.tn : ''},${o ? o.h32 : ''},${o ? o.h35 : ''}`
     );
   }
 

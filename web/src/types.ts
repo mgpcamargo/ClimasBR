@@ -3,17 +3,6 @@ export interface StationRef {
   dk: number;
 }
 
-export interface ValidationSummary {
-  n_stations_validated: number;
-  period: string;
-  tmean_mae_c: number;
-  tmean_bias_c: number;
-  tmean_r2: number;
-  h32_mae_days: number;
-  h32_bias_days: number;
-  h32_r2: number;
-}
-
 export interface MunicipalitySummary {
   id: string;
   n: string;
@@ -30,28 +19,11 @@ export interface MunicipalitySummary {
   pv: number;
   p81: number;
   st: number;
-  // BR-DWGD v3.2.4 (0.1 deg, 1981-2025 baseline)
-  tm: number;
-  t81: number;
-  ttr: number;
-  tpv: number;
-  h32: number;
-  h32e: number;
-  h32r: number;
-  h35: number;
-  amp: number;
-  diu: number;
-  rx1: number;
-  ts: number;
-  sub: number;
   stns: StationRef[];
 }
 
 export interface MunicipalityMonthly {
-  pm: number[];  // 12 monthly CHIRPS v3.0 precip (mm)
-  mtm: number[]; // 12 monthly BR-DWGD Tmean (C)
-  mtx: number[]; // 12 monthly BR-DWGD Tmax (C)
-  mtn: number[]; // 12 monthly BR-DWGD Tmin (C)
+  pm: number[]; // 12 monthly CHIRPS v3.0 precip (mm)
 }
 
 export interface ObservedStation {
@@ -77,22 +49,23 @@ export interface ObservedStation {
 }
 
 export type MapLayerId =
+  | 'calor32'
   | 'combinado'
   | 'reg_termica'
-  | 'reg_chuva'
-  | 'calor32'
   | 'aquecimento'
+  | 'reg_chuva'
   | 'tend_chuva'
   | 'secos';
 
 export interface LayerSpec {
   id: MapLayerId;
-  group: 'regularidade' | 'fisica';
+  group: 'estacoes' | 'chuva';
+  mapKind: 'stations' | 'choropleth';
   label: string;
   shortLabel: string;
   unit: string;
   needsTrend?: boolean;
-  stationColorMetric?: 'h32' | 'ts' | 'ttr' | 'tm';
+  stationColorMetric?: 'h32' | 'sub' | 'ts' | 'ttr';
   description: string;
   sourceNote: string;
   stops: { value: number; color: string; label: string }[];

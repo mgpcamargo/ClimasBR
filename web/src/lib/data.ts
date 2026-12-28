@@ -3,21 +3,40 @@ import type {
   MunicipalityMonthly,
   MunicipalitySummary,
   ObservedStation,
-  ValidationSummary,
 } from '../types';
-import type { AnnualCubes } from './windowStats';
+import type { RainCube } from './windowStats';
 
 export const MAP_LAYERS: LayerSpec[] = [
   {
-    id: 'combinado',
-    group: 'regularidade',
-    label: 'Clima Mais Sutil',
-    shortLabel: 'Clima mais sutil',
-    unit: 'índice 0–100',
-    stationColorMetric: 'ts',
+    id: 'calor32',
+    group: 'estacoes',
+    mapKind: 'stations',
+    label: 'Dias Quentes (≥ 32 °C)',
+    shortLabel: '≥ 32 °C',
+    unit: 'dias / ano',
+    stationColorMetric: 'h32',
     description:
-      'Combina regularidade térmica (55%, BR-DWGD 0,1° interpolado de termômetros brasileiros) com regularidade de chuva (45%, CHIRPS v3.0 0,05°) no período selecionado.',
-    sourceNote: 'BR-DWGD v3.2.4 (0,1°) + CHIRPS v3.0 (0,05°) · 5.570 sedes',
+      'Medição direta em termômetros reais brasileiros (INMET e redes estaduais) no período selecionado. Sem interpolação espacial nem reanálise.',
+    sourceNote: 'Termômetros reais (INMET / redes estaduais) · zero interpolação',
+    stops: [
+      { value: 0, color: '#216e60', label: '0' },
+      { value: 25, color: '#8cc4ab', label: '25' },
+      { value: 75, color: '#edd48a', label: '75' },
+      { value: 140, color: '#de7841', label: '140' },
+      { value: 240, color: '#8c1d18', label: '240+' },
+    ],
+  },
+  {
+    id: 'combinado',
+    group: 'estacoes',
+    mapKind: 'stations',
+    label: 'Clima Mais Sutil',
+    shortLabel: 'Clima sutil',
+    unit: 'índice 0–100',
+    stationColorMetric: 'sub',
+    description:
+      'Combina regularidade térmica medida diretamente no termômetro (55%) com regularidade de chuva CHIRPS v3.0 na sede (45%), sem interpolar temperatura.',
+    sourceNote: 'Termômetros reais (55%) + CHIRPS v3.0 (45%) · zero interpolação térmica',
     stops: [
       { value: 30, color: '#a63e26', label: '30 · intenso' },
       { value: 48, color: '#dd9352', label: '48' },
@@ -28,14 +47,15 @@ export const MAP_LAYERS: LayerSpec[] = [
   },
   {
     id: 'reg_termica',
-    group: 'regularidade',
+    group: 'estacoes',
+    mapKind: 'stations',
     label: 'Regularidade Térmica',
     shortLabel: 'Reg. térmica',
     unit: 'índice 0–100',
     stationColorMetric: 'ts',
     description:
-      'Média amena (~20,5 °C), baixa carga de dias ≥ 32 °C, menor aquecimento e pequeno salto de calor no período selecionado (BR-DWGD 0,1°).',
-    sourceNote: 'BR-DWGD v3.2.4 (0,1°, estações brasileiras) · 5.570 sedes',
+      'Média amena (~20,5 °C), baixa carga de dias ≥ 32 °C e menor variação térmica observada diretamente em cada estação na janela ativa.',
+    sourceNote: 'Termômetros reais (INMET / redes estaduais) · índice 0–100',
     stops: [
       { value: 20, color: '#9e2f24', label: '20 · intenso' },
       { value: 42, color: '#dc854c', label: '42' },
@@ -45,8 +65,29 @@ export const MAP_LAYERS: LayerSpec[] = [
     ],
   },
   {
+    id: 'aquecimento',
+    group: 'estacoes',
+    mapKind: 'stations',
+    label: 'Aquecimento Observado',
+    shortLabel: 'Aquecimento',
+    unit: '°C / década',
+    needsTrend: true,
+    stationColorMetric: 'ttr',
+    description:
+      'Inclinação Theil-Sen da temperatura média anual medida diretamente em estações com cobertura no início e no fim da janela (requer ≥ 10 anos).',
+    sourceNote: 'Termômetros reais com série longa · Theil-Sen observado',
+    stops: [
+      { value: 0.0, color: '#45948c', label: '0,0°' },
+      { value: 0.15, color: '#e2ebe4', label: '+0,15°' },
+      { value: 0.30, color: '#efc67d', label: '+0,30°' },
+      { value: 0.45, color: '#cb4f2e', label: '+0,45°' },
+      { value: 0.60, color: '#7a1618', label: '+0,60°+' },
+    ],
+  },
+  {
     id: 'reg_chuva',
-    group: 'regularidade',
+    group: 'chuva',
+    mapKind: 'choropleth',
     label: 'Regularidade da Chuva',
     shortLabel: 'Reg. chuva',
     unit: 'índice 0–100',
@@ -62,45 +103,9 @@ export const MAP_LAYERS: LayerSpec[] = [
     ],
   },
   {
-    id: 'calor32',
-    group: 'fisica',
-    label: 'Dias Quentes (≥ 32 °C)',
-    shortLabel: '≥ 32 °C',
-    unit: 'dias / ano',
-    stationColorMetric: 'h32',
-    description:
-      'Média anual de dias com temperatura máxima ≥ 32 °C no período selecionado (BR-DWGD 0,1° com termômetros diretos sobrepostos; alterne em “Estações”).',
-    sourceNote: 'BR-DWGD v3.2.4 (0,1°) · dias/ano ≥ 32 °C',
-    stops: [
-      { value: 0, color: '#216e60', label: '0' },
-      { value: 30, color: '#8cc4ab', label: '30' },
-      { value: 90, color: '#edd48a', label: '90' },
-      { value: 160, color: '#de7841', label: '160' },
-      { value: 250, color: '#8c1d18', label: '250+' },
-    ],
-  },
-  {
-    id: 'aquecimento',
-    group: 'fisica',
-    label: 'Aquecimento no Período',
-    shortLabel: 'Aquecimento',
-    unit: '°C / década',
-    needsTrend: true,
-    stationColorMetric: 'ttr',
-    description:
-      'Inclinação Theil-Sen da temperatura média anual na janela selecionada (requer ≥ 10 anos).',
-    sourceNote: 'BR-DWGD v3.2.4 (0,1°) · Theil-Sen',
-    stops: [
-      { value: 0.0, color: '#45948c', label: '0,0°' },
-      { value: 0.15, color: '#e2ebe4', label: '+0,15°' },
-      { value: 0.30, color: '#efc67d', label: '+0,30°' },
-      { value: 0.45, color: '#cb4f2e', label: '+0,45°' },
-      { value: 0.60, color: '#7a1618', label: '+0,60°+' },
-    ],
-  },
-  {
     id: 'tend_chuva',
-    group: 'fisica',
+    group: 'chuva',
+    mapKind: 'choropleth',
     label: 'Tendência de Chuva',
     shortLabel: 'Tend. chuva',
     unit: '% / década',
@@ -118,7 +123,8 @@ export const MAP_LAYERS: LayerSpec[] = [
   },
   {
     id: 'secos',
-    group: 'fisica',
+    group: 'chuva',
+    mapKind: 'choropleth',
     label: 'Meses Secos no Ano',
     shortLabel: 'Meses secos',
     unit: 'meses < 60 mm',
@@ -140,48 +146,37 @@ const DATA_BASE = `${import.meta.env.BASE_URL}data`;
 
 export async function loadInitialData(): Promise<{
   municipalities: MunicipalitySummary[];
-  validation: ValidationSummary | null;
   stations: ObservedStation[];
-  cubes: AnnualCubes;
+  rainCube: RainCube;
   ufsGeoJson: GeoJSON.FeatureCollection;
   topoJson: Record<string, unknown>;
 }> {
-  const [munRes, stnRes, ufRes, topoRes, pBinRes, tBinRes, hBinRes, rBinRes] = await Promise.all([
+  const [munRes, stnRes, ufRes, topoRes, pBinRes] = await Promise.all([
     fetch(`${DATA_BASE}/municipios_chirps.json`),
     fetch(`${DATA_BASE}/stations_obs.json`),
     fetch(`${DATA_BASE}/br_ufs.geojson`),
     fetch(`${DATA_BASE}/br_municipios_topo.json`),
     fetch(`${DATA_BASE}/cubes/chirps_annual_u16.bin`),
-    fetch(`${DATA_BASE}/cubes/brdwgd_tmean_i16.bin`),
-    fetch(`${DATA_BASE}/cubes/brdwgd_h32_u16.bin`),
-    fetch(`${DATA_BASE}/cubes/brdwgd_rx1_u16.bin`),
   ]);
 
-  const [munJson, stnJson, ufsGeoJson, topoJson, pBuf, tBuf, hBuf, rBuf] = await Promise.all([
+  const [munJson, stnJson, ufsGeoJson, topoJson, pBuf] = await Promise.all([
     munRes.json(),
     stnRes.json(),
     ufRes.json(),
     topoRes.json(),
     pBinRes.arrayBuffer(),
-    tBinRes.arrayBuffer(),
-    hBinRes.arrayBuffer(),
-    rBinRes.arrayBuffer(),
   ]);
 
   const municipalities = munJson.items as MunicipalitySummary[];
-  const cubes: AnnualCubes = {
+  const rainCube: RainCube = {
     nMuns: municipalities.length,
     chirpsAnn: new Uint16Array(pBuf),
-    tmeanAnn: new Int16Array(tBuf),
-    h32Ann: new Uint16Array(hBuf),
-    rx1Ann: new Uint16Array(rBuf),
   };
 
   return {
     municipalities,
-    validation: (munJson.meta?.validation ?? null) as ValidationSummary | null,
     stations: stnJson.items as ObservedStation[],
-    cubes,
+    rainCube,
     ufsGeoJson,
     topoJson,
   };
@@ -196,17 +191,11 @@ export async function loadMunMonthly(uf: string, id: string): Promise<Municipali
   return monthlyCache.get(uf)?.[id] ?? null;
 }
 
-export function sliceMunAnnual(cubes: AnnualCubes, munIdx: number) {
+export function sliceMunRain(cube: RainCube, munIdx: number): number[] {
   const base = munIdx * 45;
   const rain: number[] = new Array(45);
-  const tmean: number[] = new Array(45);
-  const h32: number[] = new Array(45);
-  const rx1: number[] = new Array(45);
   for (let i = 0; i < 45; i++) {
-    rain[i] = cubes.chirpsAnn[base + i];
-    tmean[i] = Number((cubes.tmeanAnn[base + i] * 0.01).toFixed(2));
-    h32[i] = cubes.h32Ann[base + i];
-    rx1[i] = Number((cubes.rx1Ann[base + i] * 0.1).toFixed(1));
+    rain[i] = cube.chirpsAnn[base + i];
   }
-  return { rain, tmean, h32, rx1 };
+  return rain;
 }

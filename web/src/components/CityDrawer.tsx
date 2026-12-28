@@ -1,19 +1,13 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeftRight, ChevronDown, ChevronUp, Download, X } from 'lucide-react';
-import type {
-  MunicipalityMonthly,
-  MunicipalitySummary,
-  ObservedStation,
-  ValidationSummary,
-} from '../types';
-import type { ComputedMunMetrics, ComputedStationMetrics } from '../lib/windowStats';
+import type { MunicipalityMonthly, MunicipalitySummary, ObservedStation } from '../types';
+import type { ComputedMunRain, ComputedStationMetrics } from '../lib/windowStats';
 import { mannKendallP } from '../lib/windowStats';
 import {
   buildCityCsv,
-  buildGridVerdictText,
+  buildRainOnlyVerdictText,
   buildStationVerdictText,
   format1,
-  format2,
   formatInt,
   formatPValue,
   formatSigned1,
@@ -22,7 +16,7 @@ import {
 import { Climograph } from './Climograph';
 import { TrendChart } from './TrendChart';
 
-interface NearbyStationItem {
+export interface NearbyStationItem {
   station: ObservedStation;
   dk: number;
   dyn: ComputedStationMetrics | null;
@@ -30,17 +24,18 @@ interface NearbyStationItem {
 
 interface Props {
   mun: MunicipalitySummary;
-  dynMun: ComputedMunMetrics;
+  dynRain: ComputedMunRain;
   monthly: MunicipalityMonthly | null;
-  annual: { rain: number[]; tmean: number[]; h32: number[]; rx1: number[] };
+  rainAnnual: number[];
   nearbyStations: NearbyStationItem[];
-  activeStationId: string | null; // null = BR-DWGD 0.1 deg municipal seat view
+  nearestFallbackStation: NearbyStationItem | null;
+  activeStationId: string | null;
   onSelectSource: (stationId: string | null) => void;
   startYear: number;
   endYear: number;
-  validation: ValidationSummary | null;
   compareMun: MunicipalitySummary | null;
-  compareDyn: ComputedMunMetrics | null;
+  compareRain: ComputedMunRain | null;
+  compareStation: ComputedStationMetrics | null;
   onPinCompare: () => void;
   onClearCompare: () => void;
   onClose: () => void;
@@ -48,17 +43,18 @@ interface Props {
 
 export function CityDrawer({
   mun,
-  dynMun,
+  dynRain,
   monthly,
-  annual,
+  rainAnnual,
   nearbyStations,
+  nearestFallbackStation,
   activeStationId,
   onSelectSource,
   startYear,
   endYear,
-  validation,
   compareMun,
-  compareDyn,
+  compareRain,
+  compareStation,
   onPinCompare,
   onClearCompare,
   onClose,
@@ -66,29 +62,24 @@ export function CityDrawer({
   const [showMethod, setShowMethod] = useState(false);
 
   const activeEntry = activeStationId
-    ? nearbyStations.find((x) => x.station.id === activeStationId) ?? null
+    ? nearbyStations.find((x) => x.station.id === activeStationId) ??
+      (nearestFallbackStation?.station.id === activeStationId ? nearestFallbackStation : null)
     : null;
   const activeStation = activeEntry?.station ?? null;
   const activeDynStn = activeEntry?.dyn ?? null;
   const activeDistKm = activeEntry?.dk ?? null;
 
-  // Exact Mann-Kendall p-values for the currently selected municipality over [startYear, endYear]
-  const { pValTemp, pValRain } = useMemo(() => {
+  const pValRain = useMemo(() => {
     const span = endYear - startYear + 1;
-    if (span < 10) return { pValTemp: null, pValRain: null };
-    if (startYear === 1981 && endYear === 2025) {
-      return { pValTemp: mun.tpv, pValRain: mun.pv };
-    }
+    if (span < 10) return null;
+    if (startYear === 1981 && endYear === 2025) return mun.pv;
     const i0 = startYear - 1981;
     const i1 = endYear - 1981;
-    return {
-      pValTemp: mannKendallP(annual.tmean.slice(i0, i1 + 1)),
-      pValRain: mannKendallP(annual.rain.slice(i0, i1 + 1)),
-    };
-  }, [mun, annual, startYear, endYear]);
+    return mannKendallP(rainAnnual.slice(i0, i1 + 1));
+  }, [mun, rainAnnual, startYear, endYear]);
 
   const handleDownloadCsv = () => {
-    const csv = buildCityCsv(mun, monthly, annual, activeStation, startYear, endYear);
+    const csv = buildCityCsv(mun, monthly, rainAnnual, activeStation, startYear, endYear);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -99,13 +90,7 @@ export function CityDrawer({
   };
 
   const isPinnedSelf = compareMun?.id === mun.id;
-  const showCompareTable = compareMun && compareDyn && compareMun.id !== mun.id;
-
-  const tmDisplay = activeStation ? activeDynStn?.tm ?? null : dynMun.tm;
-  const ttrDisplay = activeStation ? activeDynStn?.ttr ?? null : dynMun.ttr;
-  const tpvDisplay = activeStation ? activeDynStn?.tpv ?? null : pValTemp;
-  const h32Display = activeStation ? activeDynStn?.h32 ?? null : dynMun.h32;
-  const tsDisplay = activeStation ? activeDynStn?.ts ?? null : dynMun.ts;
+  const showCompareTable = compareMun && compareRain && compareMun.id !== mun.id;
 
   const qualifyingNearby = useMemo(() => nearbyStations.filter((x) => x.dyn !== null), [nearbyStations]);
   const nonQualifyingNearby = useMemo(() => nearbyStations.filter((x) => x.dyn === null), [nearbyStations]);
@@ -133,6 +118,9 @@ export function CityDrawer({
       </button>
     );
   };
+
+  const curSub = activeDynStn ? 0.55 * activeDynStn.ts + 0.45 * dynRain.st : null;
+  const cmpSub = compareStation && compareRain ? 0.55 * compareStation.ts + 0.45 * compareRain.st : null;
 
   return (
     <aside className="city-drawer" aria-label={`Climatologia de ${mun.n}`}>
@@ -180,118 +168,108 @@ export function CityDrawer({
           </div>
         )}
 
-        {/* Source Switcher: BR-DWGD 0.1° Municipal Seat vs. Nearby Real Thermometers */}
+        {/* Observed Thermometers Selector — strictly real stations, zero spatial interpolation */}
         <section className="station-box">
           <div className="station-box-head">
-            <span className="station-eyebrow">Fonte térmica ({startYear}–{endYear})</span>
+            <span className="station-eyebrow">Termômetro observado ({startYear}–{endYear})</span>
             <span className="station-years">
               {activeStation
                 ? activeDynStn
                   ? `${activeDynStn.ny} anos obs.`
                   : 'fora da janela'
-                : 'BR-DWGD 0,1°'}
+                : 'sem estação ≤ 10,5 km'}
             </span>
           </div>
 
-          <div className="station-pills" role="tablist" aria-label="Fonte de dados de temperatura">
-            {qualifyingNearby.map(renderStationPill)}
+          {nearbyStations.length > 0 ? (
+            <div className="station-pills" role="tablist" aria-label="Estações meteorológicas observadas próximas">
+              {qualifyingNearby.map(renderStationPill)}
+              {nonQualifyingNearby.map(renderStationPill)}
+            </div>
+          ) : (
+            <div className="station-pills">
+              <p className="station-empty-note">
+                Nenhuma estação termométrica observada a ≤ 30 km da sede de {mun.n} (temperatura não é interpolada).
+              </p>
+              {nearestFallbackStation && renderStationPill(nearestFallbackStation)}
+            </div>
+          )}
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeStationId === null}
-              className={`stn-pill ${activeStationId === null ? 'active' : ''}`}
-              onClick={() => onSelectSource(null)}
-            >
-              <strong>Sede municipal (BR-DWGD 0,1°)</strong>
-              <span>
-                {format1(dynMun.tm)} °C · {formatInt(dynMun.h32)} d ≥ 32 °C
-              </span>
-            </button>
-
-            {nonQualifyingNearby.map(renderStationPill)}
-          </div>
+          {!activeStation && nearbyStations.length > 0 && (
+            <p className="station-warn">
+              Nenhum termômetro qualificado a ≤ 10,5 km da sede em {startYear}–{endYear}. Clique em uma estação acima
+              para inspecionar sua medição pontual (atenção à altitude e distância).
+            </p>
+          )}
         </section>
 
         {/* Verdict prose */}
         <p className="verdict-prose">
           {activeStation
-            ? buildStationVerdictText(mun, activeStation, activeDynStn, activeDistKm, startYear, endYear)
-            : buildGridVerdictText(mun, dynMun, pValTemp, pValRain, startYear, endYear)}
+            ? buildStationVerdictText(mun, dynRain, pValRain, activeStation, activeDynStn, activeDistKm, startYear, endYear)
+            : buildRainOnlyVerdictText(mun, dynRain, pValRain, startYear, endYear)}
         </p>
 
         {/* 4 Core Typographic Metrics */}
         <div className="metrics-grid">
           <div className="metric-cell">
-            <span className="metric-label">Temperatura média</span>
-            <strong className="metric-value">{tmDisplay !== null ? `${format1(tmDisplay)} °C` : '—'}</strong>
+            <span className="metric-label">Temperatura média (obs.)</span>
+            <strong className="metric-value">{activeDynStn ? `${format1(activeDynStn.tm)} °C` : '—'}</strong>
             <span className="metric-sub">
-              {ttrDisplay !== null && tpvDisplay !== null ? (
-                <>
-                  <span>{formatSigned2(ttrDisplay)} °C/déc.</span>
-                  <span>{formatPValue(tpvDisplay)}</span>
-                </>
+              {activeDynStn ? (
+                activeDynStn.ttr !== null && activeDynStn.tpv !== null ? (
+                  <>
+                    <span>{formatSigned2(activeDynStn.ttr)} °C/déc.</span>
+                    <span>{formatPValue(activeDynStn.tpv)}</span>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      Tmáx {format1(activeDynStn.tx)}° · Tmín {format1(activeDynStn.tn)}°
+                    </span>
+                    <span>sem tendência nesta janela</span>
+                  </>
+                )
               ) : (
-                <span>
-                  {activeStation
-                    ? activeDynStn
-                      ? 'sem tendência nesta janela'
-                      : 'dados insuficientes na janela'
-                    : 'tendência requer ≥ 10 anos'}
-                </span>
+                <span>{activeStation ? 'dados insuficientes na janela' : 'sem termômetro local'}</span>
               )}
             </span>
           </div>
 
           <div className="metric-cell">
-            <span className="metric-label">Calor (≥ 32 °C)</span>
-            <strong className="metric-value">{h32Display !== null ? `${format1(h32Display)} d/ano` : '—'}</strong>
+            <span className="metric-label">Calor (≥ 32 °C) obs.</span>
+            <strong className="metric-value">{activeDynStn ? `${format1(activeDynStn.h32)} d/ano` : '—'}</strong>
             <span className="metric-sub">
-              {activeStation ? (
-                activeDynStn ? (
-                  <>
-                    <span>≥ 35 °C: {format1(activeDynStn.h35)} d/ano</span>
-                    <span>
-                      {tsDisplay !== null ? `Reg. térmica ${formatInt(tsDisplay)}/100` : `${activeDynStn.ny} anos obs.`}
-                    </span>
-                  </>
-                ) : (
-                  <span>ajuste o slider de anos</span>
-                )
-              ) : (
+              {activeDynStn ? (
                 <>
-                  <span>
-                    {format1(dynMun.h32First)} → {format1(dynMun.h32Last)} d/ano
-                  </span>
-                  <span>Reg. térmica {formatInt(dynMun.ts)}/100</span>
+                  <span>≥ 35 °C: {format1(activeDynStn.h35)} d/ano</span>
+                  <span>Reg. térmica {formatInt(activeDynStn.ts)}/100</span>
                 </>
+              ) : (
+                <span>{activeStation ? 'ajuste o slider de anos' : 'zero interpolação'}</span>
               )}
             </span>
           </div>
 
           <div className="metric-cell">
             <span className="metric-label">Chuva anual (CHIRPS)</span>
-            <strong className="metric-value">{formatInt(dynMun.pa)} mm</strong>
+            <strong className="metric-value">{formatInt(dynRain.pa)} mm</strong>
             <span className="metric-sub">
+              <span>{dynRain.tr !== null ? `${formatSigned1(dynRain.tr)}%/déc.` : 'média na janela'}</span>
               <span>
-                {dynMun.tr !== null ? `${formatSigned1(dynMun.tr)}%/déc.` : 'média na janela'}
-              </span>
-              <span>
-                CV {format1(dynMun.cv)}%{pValRain !== null ? ` · ${formatPValue(pValRain)}` : ''}
+                CV {format1(dynRain.cv)}%{pValRain !== null ? ` · ${formatPValue(pValRain)}` : ''}
               </span>
             </span>
           </div>
 
           <div className="metric-cell">
-            <span className="metric-label">Sazonalidade & extremos</span>
+            <span className="metric-label">Sazonalidade da chuva</span>
             <strong className="metric-value">
               {mun.dry} {mun.dry === 1 ? 'mês seco' : 'meses secos'}
             </strong>
             <span className="metric-sub">
-              <span>Reg. chuva {formatInt(dynMun.st)}/100</span>
-              <span>
-                IS {format1(mun.si)} · Rx1d {formatInt(dynMun.rx1)} mm
-              </span>
+              <span>Reg. chuva {formatInt(dynRain.st)}/100</span>
+              <span>IS {format1(mun.si)} · CHIRPS v3.0</span>
             </span>
           </div>
         </div>
@@ -299,11 +277,10 @@ export function CityDrawer({
         <Climograph monthly={monthly} activeStation={activeStation} />
         <TrendChart
           mun={mun}
-          dynMun={dynMun}
-          annual={annual}
+          dynRain={dynRain}
+          rainAnnual={rainAnnual}
           activeStation={activeStation}
           dynStation={activeDynStn}
-          pValTemp={pValTemp}
           pValRain={pValRain}
           startYear={startYear}
           endYear={endYear}
@@ -322,7 +299,7 @@ export function CityDrawer({
             <table className="compare-table">
               <thead>
                 <tr>
-                  <th>Indicador (BR-DWGD + CHIRPS)</th>
+                  <th>Indicador observado</th>
                   <th>
                     {compareMun.n} ({compareMun.uf})
                   </th>
@@ -334,38 +311,38 @@ export function CityDrawer({
               <tbody>
                 <tr>
                   <td>Clima mais sutil</td>
-                  <td>{formatInt(compareDyn.sub)}/100</td>
-                  <td>{formatInt(dynMun.sub)}/100</td>
+                  <td>{cmpSub !== null ? `${formatInt(cmpSub)}/100` : '—'}</td>
+                  <td>{curSub !== null ? `${formatInt(curSub)}/100` : '—'}</td>
                 </tr>
                 <tr>
-                  <td>Temp. média</td>
-                  <td>{format1(compareDyn.tm)} °C</td>
-                  <td>{format1(dynMun.tm)} °C</td>
+                  <td>Temp. média (obs.)</td>
+                  <td>{compareStation ? `${format1(compareStation.tm)} °C` : '—'}</td>
+                  <td>{activeDynStn ? `${format1(activeDynStn.tm)} °C` : '—'}</td>
                 </tr>
                 <tr>
-                  <td>Aquecimento</td>
-                  <td>{compareDyn.ttr !== null ? `${formatSigned2(compareDyn.ttr)} °C/déc.` : '—'}</td>
-                  <td>{dynMun.ttr !== null ? `${formatSigned2(dynMun.ttr)} °C/déc.` : '—'}</td>
+                  <td>Dias ≥ 32 °C (obs.)</td>
+                  <td>{compareStation ? `${format1(compareStation.h32)} d/ano` : '—'}</td>
+                  <td>{activeDynStn ? `${format1(activeDynStn.h32)} d/ano` : '—'}</td>
                 </tr>
                 <tr>
-                  <td>Dias ≥ 32 °C</td>
-                  <td>{format1(compareDyn.h32)} d/ano</td>
-                  <td>{format1(dynMun.h32)} d/ano</td>
+                  <td>Aquecimento (obs.)</td>
+                  <td>{compareStation?.ttr != null ? `${formatSigned2(compareStation.ttr)} °C/déc.` : '—'}</td>
+                  <td>{activeDynStn?.ttr != null ? `${formatSigned2(activeDynStn.ttr)} °C/déc.` : '—'}</td>
                 </tr>
                 <tr>
                   <td>Chuva anual</td>
-                  <td>{formatInt(compareDyn.pa)} mm</td>
-                  <td>{formatInt(dynMun.pa)} mm</td>
+                  <td>{formatInt(compareRain.pa)} mm</td>
+                  <td>{formatInt(dynRain.pa)} mm</td>
                 </tr>
                 <tr>
                   <td>Tend. chuva</td>
-                  <td>{compareDyn.tr !== null ? `${formatSigned1(compareDyn.tr)}%/déc.` : '—'}</td>
-                  <td>{dynMun.tr !== null ? `${formatSigned1(dynMun.tr)}%/déc.` : '—'}</td>
+                  <td>{compareRain.tr !== null ? `${formatSigned1(compareRain.tr)}%/déc.` : '—'}</td>
+                  <td>{dynRain.tr !== null ? `${formatSigned1(dynRain.tr)}%/déc.` : '—'}</td>
                 </tr>
                 <tr>
-                  <td>Máx. diário (Rx1d)</td>
-                  <td>{formatInt(compareDyn.rx1)} mm</td>
-                  <td>{formatInt(dynMun.rx1)} mm</td>
+                  <td>Reg. chuva</td>
+                  <td>{formatInt(compareRain.st)}/100</td>
+                  <td>{formatInt(dynRain.st)}/100</td>
                 </tr>
                 <tr>
                   <td>Meses secos</td>
@@ -384,37 +361,26 @@ export function CityDrawer({
             onClick={() => setShowMethod((v) => !v)}
             aria-expanded={showMethod}
           >
-            <span>Fontes, validação e limites</span>
+            <span>Fontes e limites</span>
             {showMethod ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
           </button>
           {showMethod && (
             <div className="method-body">
               <p>
-                <strong>Temperatura e chuva diária extrema (Rx1d):</strong> <em>BR-DWGD v3.2.4</em> (Xavier et al.,{' '}
-                <em>Int. J. Climatol.</em>, 2022; atualizado 1981–2025, 0,1° ≈ 11 km, exclusivamente terrestre),
-                interpolado diretamente de 1.194 estações termométricas e ~11 mil pluviômetros brasileiros (INMET,
-                ANA e redes estaduais) e amostrado na sede municipal oficial do IBGE.
+                <strong>Temperatura (zero interpolação):</strong> exclusivamente medições diárias diretas de 835
+                estações termométricas brasileiras (INMET e redes estaduais, acervo observado <em>BR-DWGD v3.2.4</em>,
+                Xavier et al., <em>Int. J. Climatol.</em>, 2022/2025). Apenas anos estritamente completos (≥ 320 dias
+                válidos e ≥ 20 dias por mês) entram nas médias; lacunas históricas são preservadas sem preenchimento.
               </p>
               <p>
-                <strong>Precipitação mensal/anual:</strong> CHIRPS v3.0 (0,05° ≈ 5,5 km, UC Santa Barbara, 1981–2025),
-                média 3×3 centrada na sede municipal.
+                <strong>Precipitação (5.570 municípios):</strong> CHIRPS v3.0 (0,05° ≈ 5,5 km, UC Santa Barbara,
+                1981–2025), média 3×3 centrada na coordenada oficial da sede municipal (IBGE).
               </p>
-              {validation && (
-                <p>
-                  <strong>Validação contra termômetros reais ({validation.n_stations_validated} estações ≤ 10 km, 2011–2025):</strong>{' '}
-                  Tmédia MAE = {format2(validation.tmean_mae_c)} °C (viés {formatSigned2(validation.tmean_bias_c)} °C,
-                  R² = {format2(validation.tmean_r2)}); dias ≥ 32 °C MAE = {format1(validation.h32_mae_days)} d/ano
-                  (R² = {format2(validation.h32_r2)}).
-                </p>
-              )}
               <p>
-                <strong>Limites e priorização de estações:</strong> sempre que há termômetro real qualificado na janela
-                ativa a até 15 km (com guarda térmica acima de 6 km para evitar misturar serra e baixada), o painel abre
-                prioritariamente na medição direta, mantendo a sede BR-DWGD 0,1° a um clique. A regularidade térmica
-                penaliza simetricamente tanto aquecimento quanto deslocamentos bruscos de rede na grade interpolada.
-                Mesmo a 0,1°, microclimas urbanos ou de relevo íngreme (ex.: Forte de Copacabana vs. Saúde no Rio)
-                variam dentro do município. Estabilidade histórica não substitui projeções CMIP6 nem mapas locais de
-                inundação/deslizamento.
+                <strong>Limites:</strong> sem interpolação espacial, municípios distantes de estações não recebem
+                estimativa sintética de temperatura. Em cidades com relevo ou frente costeira marcante (ex.: Saúde /
+                Vila Militar vs. Forte de Copacabana e Alto da Boa Vista no Rio), compare as estações individuais no
+                seletor acima. Estabilidade histórica não substitui projeções CMIP6 nem mapas locais de risco.
               </p>
             </div>
           )}

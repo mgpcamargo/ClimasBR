@@ -20,9 +20,10 @@ export function Climograph({ monthly, activeStation }: Props) {
   const plotH = H - padT - padB;
 
   const precip = monthly?.pm ?? Array(12).fill(0);
-  const mtm = activeStation ? activeStation.mtm : monthly?.mtm ?? null;
-  const mtx = activeStation ? activeStation.mtx : monthly?.mtx ?? null;
-  const mtn = activeStation ? activeStation.mtn : monthly?.mtn ?? null;
+  // Strictly observed station temperature (zero interpolated grid temperature)
+  const mtm = activeStation ? activeStation.mtm : null;
+  const mtx = activeStation ? activeStation.mtx : null;
+  const mtn = activeStation ? activeStation.mtn : null;
 
   const maxP = Math.max(120, Math.ceil((Math.max(...precip, 100) * 1.15) / 50) * 50);
   const allTemps = mtn && mtx ? [...mtn, ...mtx] : [10, 35];
@@ -55,11 +56,11 @@ export function Climograph({ monthly, activeStation }: Props) {
     <div className="chart-block">
       <div className="chart-header">
         <div>
-          <h3>Climograma médio (1981–2025)</h3>
+          <h3>Climograma médio observado</h3>
           <p className="chart-sub">
             {activeStation
               ? `CHIRPS v3.0 (chuva) e estação ${activeStation.id} (temp. observada)`
-              : 'CHIRPS v3.0 (chuva) e BR-DWGD v3.2.4 0,1° (temp.)'}
+              : 'CHIRPS v3.0 (chuva mensal) · selecione uma estação para temperatura'}
           </p>
         </div>
       </div>
@@ -87,7 +88,7 @@ export function Climograph({ monthly, activeStation }: Props) {
         viewBox={`0 0 ${W} ${H}`}
         className="chart-svg"
         role="img"
-        aria-label="Climograma mensal médio"
+        aria-label="Climograma mensal médio observado"
         onMouseLeave={() => setHoverIdx(null)}
       >
         {pTicks.map((tv) => (
